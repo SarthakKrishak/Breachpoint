@@ -274,7 +274,8 @@ function runRoom(room, steps, now) {
   }
 }
 // Ticks leave on an even 60 Hz beat. Windows timers only fire about every 15.6 ms, which would send some updates in pairs, so
-// the loop sleeps for the first part of the wait and polls the rest. Without a match it only sleeps.
+// the loop there sleeps for the first part of the wait and polls the rest. Other systems have exact timers, so it just sleeps,
+// which leaves a small rented server its processor time.
 const TICK = DT * 1000, WIN = process.platform === 'win32';
 let next = performance.now() + TICK;
 function beat() {
@@ -291,7 +292,7 @@ function beat() {
     }
   }
   const left = next - performance.now();
-  if (WIN ? left > 15.2 : left > 2) setTimeout(beat, WIN ? 1 : left - 1.2); else setImmediate(beat);
+  if (!WIN) setTimeout(beat, Math.max(1, Math.ceil(left))); else if (left > 15.2) setTimeout(beat, 1); else setImmediate(beat);
 }
 // A host usually plays on the same computer: keep the browser from delaying everybody's updates.
 try { os.setPriority(os.constants.priority.PRIORITY_ABOVE_NORMAL); } catch { /* not allowed on this system */ }

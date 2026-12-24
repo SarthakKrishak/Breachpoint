@@ -17,7 +17,11 @@ npm start          # http://localhost:3000   (PORT=8080 npm start for another po
 
 Rooms are online: friends can be anywhere. When you play on your own computer, creating a room opens a free Cloudflare quick tunnel and puts its address in the invite link. No account is needed, only the tool itself, once: `winget install --id Cloudflare.cloudflared`. The address changes each time, and it closes ten minutes after the last room or when the server stops. Until then anyone with it can open the game. Your computer must stay on during the match.
 
-To run the game permanently, put it on a server near the players and start it with `PUBLIC_URL=https://your.address npm start`. Invite links then use that address and no tunnel is opened.
+To run the game permanently, put it on a server near the players. Invite links use the address the players opened, and no tunnel is needed.
+
+### Render (free)
+
+New web service from this repository: region Singapore, build `npm ci --omit=dev`, start `npm start`, instance type Free, environment `NODE_VERSION=24`, health check path `/health`. It sleeps after 15 minutes without players and needs about a minute to wake. A new visitor downloads about 17 MB once, and a match sends each player 30 to 60 KB per second, which counts towards the monthly bandwidth.
 
 A player who refreshes or drops out gets the same seat back; a bot covers it meanwhile. Friends can also join a running match. `node tools/partytest.js` tests all of this against a running server.
 

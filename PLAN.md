@@ -184,3 +184,4 @@ WASD move · Mouse aim · LMB fire · RMB aim down sights · R reload · Shift w
 - **Slow connections** skip old positions and keep events, so they catch up at once.
 - Known limit: updates use WebSocket (TCP), so a lost packet delays the ones behind it. WebRTC data channels would avoid that.
 - **Online by default** (`server/tunnel.js`): the first room made on the host's computer opens a Cloudflare quick tunnel, checks that it answers, and only then shows the link.
+- **Small servers:** outside Windows the loop sleeps between ticks and no longer polls. A 2v2 with four people needs about 3% of one core (measured on a laptop with the same loop).
