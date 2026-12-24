@@ -1,12 +1,12 @@
 // Match HUD. Elements are looked up once and only touched when their value changes.
-import { WEAPONS, OPTICS, ITEMS, NADES, NADE_SLOTS, SIDEARMS, held, opticFor } from '/shared/constants.js';
+import { WEAPONS, OPTICS, ITEMS, NADES, NADE_SLOTS, KNIFE, SIDEARMS, held, opticFor } from '/shared/constants.js';
 import { PRICES, GEAR, CARRY } from '/shared/economy.js';
 import { badge, arenaName } from './badge.js';
 import { keyName } from './input.js';
 
 const $ = (id) => document.getElementById(id), esc = (t) => String(t).replace(/[<>&"]/g, ''), icon = (n) => `<svg><use href="#i-${n}"/></svg>`;
 export const fmtTime = (s) => { s = Math.max(0, Math.ceil(s)); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; };
-const ICONS = { breach: 'breach', device: 'device', melee: 'knife', frag: 'frag', flash: 'flash', smoke: 'smoke', fire: 'fire' }, COUNT = { frag: 'fg', flash: 'fl', smoke: 'sm', fire: 'fi' };
+const ICONS = { breach: 'breach', device: 'device', melee: 'knife', knife: 'knife', frag: 'frag', flash: 'flash', smoke: 'smoke', fire: 'fire' }, COUNT = { frag: 'fg', flash: 'fl', smoke: 'sm', fire: 'fi' };
 export const cash = (n) => '$' + String(n).replace(/\B(?=(\d{3})+$)/g, ',');
 export const REASONS = { eliminated: 'All opponents eliminated', time: 'The time ran out', timeAlive: 'More players left when the time ran out', timeHealth: 'More health left when the time ran out', draw: 'Both teams are even', detonated: 'The device detonated', defused: 'The device was defused' };
 
@@ -66,7 +66,7 @@ export class Hud {
     if ((this.slow -= dt) < 0) {                                        // things that change rarely
       this.slow = 0.1; this.text('us-score', s.score[us]); this.text('them-score', s.score[them]); for (const [id, q] of [['us-score', side], ['them-score', s.sides[them]], ['vitals', side]]) this.side(id, q); this.attr('side-em', 'href', `#i-${side}`); this.text('kills', g.kills || ''); this.players(s, us); if (s.phase === 'warmup' && !g.training) this.lineup(true); if (g.training) { const T = g.tr; this.html('tr', `<div><dt>Kills</dt><dd>${T.kills}</dd></div><div><dt>Accuracy</dt><dd>${T.shots ? Math.min(100, Math.round(T.hits / T.shots * 100)) : 0}%</dd></div><div><dt>Headshots</dt><dd>${T.kills ? Math.round(T.heads / T.kills * 100) : 0}%</dd></div><div><dt>Deaths</dt><dd>${T.deaths}</dd></div>`); }
       if (ms) {
-        const n = side === 'atk' ? ms.br : ms.rf; this.text('weapon', held(ms.w).name); this.show('g-prim', ms.p0 || !ms.sl); if (ms.p0) this.attr('gi-prim', 'src', `/assets/ui/${ms.p0}.webp`); this.attr('gi-sec', 'src', `/assets/ui/${ms.p1 || 'pistol'}.webp`); this.cls('g-prim', 'on', !ms.sl); this.cls('g-sec', 'on', ms.sl === 1); for (const [s, k] of Object.entries(NADE_SLOTS)) this.cls('g-' + k, 'on', ms.sl === +s); this.show('money', g.eco); if (g.eco) this.text('cash', cash(ms.mo || 0)); this.show('g-kit', ms.kt && side === 'def');
+        const n = side === 'atk' ? ms.br : ms.rf; this.text('weapon', held(ms.w).name); this.show('g-prim', ms.p0 || !ms.sl); if (ms.p0) this.attr('gi-prim', 'src', `/assets/ui/${ms.p0}.webp`); this.attr('gi-sec', 'src', `/assets/ui/${ms.p1 || 'pistol'}.webp`); this.cls('g-prim', 'on', !ms.sl); this.cls('g-sec', 'on', ms.sl === 1); this.cls('g-knife', 'on', ms.sl === KNIFE); for (const [s, k] of Object.entries(NADE_SLOTS)) this.cls('g-' + k, 'on', ms.sl === +s); this.show('money', g.eco); if (g.eco) this.text('cash', cash(ms.mo || 0)); this.show('g-kit', ms.kt && side === 'def');
         for (const [k, c] of [['frag', ms.fg], ['flash', ms.fl], ['smoke', ms.sm], ['fire', ms.fi], ['gear', n]]) { this.text('n-' + k, c); this.cls('g-' + k, 'off', !c); } this.show('g-gear', !arena && (side === 'atk' || !g.training)); this.attr('gear-i', 'href', side === 'atk' ? '#i-breach' : '#i-wall');
       }
       const obj = s.phase === 'prep' ? (arena ? 'Pick a weapon from the table' : g.eco ? 'Buy time' : 'Freeze time') : dev && live ? (side === 'atk' ? `Protect the device at site ${dev.site}` : `Defuse the device at site ${dev.site}`) : ''; this.text('objective', obj); this.show('objective', obj); this.cls('objective', 'hot', dev && live);
@@ -86,6 +86,7 @@ export class Hud {
   hint(ms, s, side, dev) {
     const g = this.g, k = (a) => `<kbd>${esc(keyName(g.input.code(a)))}</kbd>`, live = s.phase === 'prep' || s.phase === 'action', nade = NADE_SLOTS[ms.sl];
     if (nade && ms.w === nade && s.phase === 'action' && g.throws < 3) return `Hold ${k('fire')} to pull the pin and aim, let go to throw <small>${nade === 'fire' ? 'burns where it lands' : nade === 'smoke' ? 'nobody sees through the cloud' : NADES[nade].fuse + ' s fuse'}</small>`;
+    if (ms.sl === KNIFE && g.cuts < 4 && live) return `${k('fire')} Slash &nbsp; ${k('aim')} Stab <small>you run faster with the knife out</small>`;
     if (g.training) return g.tr.t < 14 ? `${k('loadout')} Change weapons` : '';
     if (g.arena) { const l = g.looking; if (l) { const w = WEAPONS[l.weapon]; return ms.p0 === w.id ? `${w.name} equipped` : `${k('use')} Take the ${w.name} <small>${w.cls.toLowerCase()}</small>`; } return !ms.p0 && live ? `Look at a weapon on the table and press ${k('use')}` : ''; }
     const site = g.siteAt(g.me.x, g.me.z); if (s.phase === 'action' && side === 'atk' && !s.dev && site) return `Hold ${k('use')} to plant the device`; if (dev && side === 'def' && Math.hypot(dev.x - g.me.x, dev.z - g.me.z) < 1.8) return `Hold ${k('use')} to defuse`;

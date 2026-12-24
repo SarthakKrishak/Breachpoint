@@ -2,7 +2,7 @@
 // must gain nothing.   node tools/movetest.js [seconds of play per map]
 import { Sim } from '../shared/sim.js';
 import { MAP_LIST } from '../shared/maps.js';
-import { PLAYER, WEAPONS } from '../shared/constants.js';
+import { PLAYER, WEAPONS, held } from '../shared/constants.js';
 import { stepMovement, wishDir } from '../shared/movement.js';
 import { InputWriter } from '../shared/protocol.js';
 
@@ -19,9 +19,9 @@ for (const mapId of MAP_LIST) {
   const t0 = s.time; let t = 0, tp = p.tpSeq, put = 0, dir = 0, stall = 0, next = 0, fps = 60, inp = {}, far = 0, jumps = 0, vaults = 0, was = null, off = 0, slot = 1, sent = 0;
   while (t < secs) {
     const dt = Math.min(0.1, (0.6 + R() * 0.8) / fps); t += dt;
-    if (t > next) { next = t + 0.2 + R() * 1.5; dir = R() * 6.283; if (R() < 0.1) fps = [12, 30, 60, 144, 240][R() * 5 | 0]; const q = R(); inp = { crouch: q < 0.12, prone: q > 0.95, walk: R() < 0.1, jump: R() < 0.5, ads: R() < 0.2 }; if (R() < 0.03) stall = t + R() * 1.2; slot = R() < 0.6 ? 1 : 0; }
+    if (t > next) { next = t + 0.2 + R() * 1.5; dir = R() * 6.283; if (R() < 0.1) fps = [12, 30, 60, 144, 240][R() * 5 | 0]; const q = R(); inp = { crouch: q < 0.12, prone: q > 0.95, walk: R() < 0.1, jump: R() < 0.5, ads: R() < 0.2 }; if (R() < 0.03) stall = t + R() * 1.2; slot = [0, 1, 1, 6][R() * 4 | 0]; }
     const [mx, mz] = wishDir(1, 0, dir); if (inp.jump) inp.jump = R() < 0.9; else inp.jump = R() < 0.04;
-    for (let rem = dt; rem > 1e-5; rem -= 1 / 60) stepMovement(W, me, { ...inp, mx, mz }, Math.min(rem, 1 / 60), slot ? WEAPONS.pistol.speedMult : WEAPONS.rifle.speedMult, false);
+    for (let rem = dt; rem > 1e-5; rem -= 1 / 60) stepMovement(W, me, { ...inp, mx, mz }, Math.min(rem, 1 / 60), held(slot === 6 ? 'knife' : slot ? 'pistol' : 'rifle').speedMult, false);
     if (me.vault && !was) vaults++; if (!me.onGround && me.vy > 5) jumps++; was = me.vault; far += Math.hypot(me.vx, me.vz) * dt;
     if (t - sent > 1 / 63) { sent = t; const m = out.message({ yaw: dir, pitch: 0, pos: [me.x, me.y, me.z], h: me.height, tp, slot }, t); if (m) line.push(JSON.parse(m)); }
     if (t > stall) { while (line.length) s.setInput('me', line.shift()); }

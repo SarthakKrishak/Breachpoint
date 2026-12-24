@@ -3,6 +3,7 @@
 import * as THREE from 'three';
 import { get } from './load.js';
 import { SURF, LOOK } from './surfaces.js';
+import { work } from './bodies.js';
 import { SKIN } from '/shared/skins.js';
 
 const tex3 = () => { const t = new THREE.Data3DTexture(new Uint8Array([90, 90, 90, 255]), 1, 1, 1); t.needsUpdate = true; return t; };
@@ -112,6 +113,9 @@ attribute vec4 tint; varying vec3 vTint; flat varying int vMat;
 #ifdef GUN
 attribute vec4 tint; attribute vec2 mr; varying vec3 vTint; varying vec2 vMR; varying float vKind;
 #endif
+#ifdef AO
+attribute vec3 rest; varying vec3 vRest;
+#endif
 #if defined(GUN) || defined(SKIN)
 varying vec3 vObj, vObjN;
 #endif
@@ -141,6 +145,9 @@ void main() {
   #ifdef GUN
     vTint = tint.rgb * tint.rgb; vKind = tint.a * 255.; vMR = mr;
   #endif
+  #ifdef AO
+    vRest = rest;
+  #endif
   #if defined(GUN) || defined(SKIN)
     vObj = position; vObjN = normal;
   #endif
@@ -166,6 +173,9 @@ varying vec3 vTint; flat varying int vMat; uniform sampler2DArray uTexA, uTexN; 
 #ifdef GUN
 varying vec3 vTint; varying vec2 vMR; varying float vKind; uniform sampler2D uDetail;
 #endif
+#ifdef AO
+varying vec3 vRest; uniform sampler3D uAo; uniform vec3 uAoMin, uAoInv;
+#endif
 #if defined(GUN) || defined(SKIN)
 varying vec3 vObj, vObjN;
 #endif
@@ -188,7 +198,7 @@ void main() {
     vec4 t = texture(uTexA, uvl); vec3 nm = texture(uTexN, uvl).xyz * 2. - 1.;
     alb = min(t.rgb * vTint * m1.w, vec3(.9)); rough = clamp((t.a * 2. - 1.) * m1.z, .05, 1.); metal = m1.y;
     #ifdef MACRO
-      float mac = texture(uTexA, vec3(vUv2 * .137 + .31, m1.x)).g / max(.02, textureLod(uTexA, vec3(.5, .5, m1.x), 12.).g); alb *= mix(1., clamp(mac, .55, 1.5), .45);
+      float mac = texture(uTexA, vec3(vUv2 * .137 + .31, m1.x)).g / m2.w; alb *= mix(1., clamp(mac, .55, 1.5), .45);
     #else
       float mac = 1.;
     #endif
@@ -204,16 +214,28 @@ void main() {
     if (uWet > 0. && Ng.y > .9 && vP.y < .05) { float sky = texture(uVolA, (vP + vec3(0., .3, 0.) - uVolMin) * uVolInv).a, p = sin(vP.x * .37 + sin(vP.z * .29) * 1.7) * sin(vP.z * .41 + sin(vP.x * .23) * 1.3) + (t.g - .1) * 1.6, w = smoothstep(.1, .5, p) * uWet * smoothstep(.2, .7, sky); alb *= 1. - w * .55; rough = mix(rough, .07, w); N = normalize(mix(N, Ng, w * .93)); }
   #endif
   #ifdef GUN
+    #ifdef AO
+      float vRest0 = step(5., vRest.x);      // not the hands
+    #else
+      const float vRest0 = 1.;
+    #endif
     alb = vTint; metal = vMR.x; rough = vMR.y; bool own = vKind > 7.5; float kind = own ? vKind - 8. : vKind;      // own: a part that takes the finish
     #ifdef SKIN
       float glow = 0.; if (own) { alb = skin(vObj, vObjN, glow); metal = uSkB.w; rough = uSkC.w; }
     #endif
     vec3 on = abs(vObjN); vec2 duv = (on.x > on.y && on.x > on.z ? vObj.zy : on.y > on.z ? vObj.xz : vObj.xy) * 16.;
-    vec4 dt = texture(uDetail, kind > 1.5 ? duv * vec2(.35, 2.5) : kind > .5 ? duv : duv * 2.2); float dk = kind > 1.5 ? .25 : kind > .5 ? .8 : .28;
+    vec4 dt = texture(uDetail, kind > 1.5 ? duv * vec2(.35, 2.5) : kind > .5 ? duv : duv * 2.2); float dk = kind > 1.5 ? .09 : kind > .5 ? .7 : .17;
     vec3 dn = vec3((kind > .5 && kind < 1.5 ? dt.xy : dt.zw) * 2. - 1., 1.); dn.xy *= dk; N = perturb(Ng, normalize(dn), duv);
     float wear = texture(uDetail, duv * .11).z; rough = clamp(rough + (wear - .5) * .35, .08, 1.); alb *= .86 + wear * .28; if (kind > 2.5) emis = alb * 2.5;
+    // edges where hands, slings and holsters rub: found from how fast the surface turns
+    vec3 px = dFdx(vObj), py = dFdy(vObj); float pp = dot(px, px) + dot(py, py), turn = (dot(dFdx(vObjN), px) + dot(dFdy(vObjN), py)) / max(pp, 1e-12), rub = texture(uDetail, duv * .43 + .3).w;
+    float edge = smoothstep(130., 380., turn) * (1. - smoothstep(.0008, .0022, sqrt(pp))) * smoothstep(.34, .62, wear * .55 + rub * .45);
+    if (vRest0 > .5 && kind < 2.5) { if (metal > .35) { alb = mix(alb, vec3(.36, .355, .35), edge * .62); metal = mix(metal, 1., edge); rough = mix(rough, .34, edge * .7); } else { alb = mix(alb, alb * 1.7 + .012, edge * .55); rough -= .14 * edge; } }
     #ifdef SKIN
-      if (own) { alb = mix(alb, vec3(.32), smoothstep(.8, .93, wear) * .5); emis += uSkB.rgb * glow; }      // worn through here and there
+      if (own) { alb = mix(alb, vec3(.32), smoothstep(.8, .93, wear) * .5); emis += uSkB.rgb * glow * (1. - edge); }      // worn through here and there
+    #endif
+    #ifdef AO
+      if (vRest.x > 5.) { vec3 q = (vRest - vec3(10., 0., 0.) - uAoMin), u = normalize(vObjN) * (gl_FrontFacing ? 1. : -1.); ao = 1. - clamp((texture(uAo, (q + u * .0075) * uAoInv).r - .16) * 1.5, 0., .55) - clamp(texture(uAo, (q + u * .0165) * uAoInv).r * 1.1, 0., .32); rough = mix(1., rough, .5 + ao * .5); alb *= .55 + .45 * ao; }
     #endif
   #endif
   #ifdef PROP
@@ -231,6 +253,9 @@ void main() {
     #endif
   #endif
   vec3 lit = shade(vP, N, Ng, V, alb, rough, metal, ao);
+  #ifdef GUN
+    { float hi = max(alb.r, max(alb.g, alb.b)), sat = (hi - min(alb.r, min(alb.g, alb.b))) / max(hi, 1e-3); lit = mix(vec3(dot(lit, vec3(.3, .55, .15))), lit, mix(.42, 1., smoothstep(.12, .4, sat))); }      // black metal stays black: only a hint of the colours around it
+  #endif
   #ifdef VM
     lit *= uVmDim;      // hands and eyes adapt together: right under a lamp a black gun stays black
   #endif
@@ -269,10 +294,13 @@ export const gunMat = make({ GUN: 1 }, { uDetail: { value: detail() } });
 gunMat.side = THREE.DoubleSide;
 // one material per finish, for guns in the world and in the own hands
 export const skinU = (id) => { const s = SKIN[id], c = (h, w) => { const q = new THREE.Color(h); return { value: new THREE.Vector4(q.r, q.g, q.b, w) }; }; return { uSkA: c(s.base, s.scale), uSkB: c(s.second, s.metal), uSkC: c(s.third, s.rough), uSkP: { value: new THREE.Vector2(s.pattern, s.glow) } }; };
-const skinned = new Map();
-export function skinMat(id, vm) { const k = id + vm; if (!skinned.has(k)) { const m = make({ GUN: 1, SKIN: 1, ...(vm ? { VM: 1 } : {}) }, { uDetail: gunMat.uniforms.uDetail, ...skinU(id) }); m.side = THREE.DoubleSide; skinned.set(k, m); } return skinned.get(k); }
+const skinned = new Map(), none = new THREE.Data3DTexture(new Uint8Array(1), 1, 1, 1), aoSet = () => ({ uAo: { value: none }, uAoMin: { value: new THREE.Vector3() }, uAoInv: { value: new THREE.Vector3(1, 1, 1) } }), aoVm = aoSet(), aoPic = aoSet(); none.format = THREE.RedFormat; none.needsUpdate = true;
+// the joints of the gun in the hands (or of the one a picture is taken of) are darkened with this grid, see bodies.js
+export function setJoints(a, pic) { const u = pic ? aoPic : aoVm; if (a && pic) work(a); u.uAo.value = a?.tex || none; if (a) { u.uAoMin.value = a.min; u.uAoInv.value = a.inv; } }
+export function skinMat(id, vm) { const k = id + vm; if (!skinned.has(k)) { const m = make({ GUN: 1, SKIN: 1, AO: 1, ...(vm ? { VM: 1 } : {}) }, { uDetail: gunMat.uniforms.uDetail, ...(vm ? aoVm : aoPic), ...skinU(id) }); m.side = THREE.DoubleSide; skinned.set(k, m); } return skinned.get(k); }
 // first-person variants: own projection, drawn in front of the world
-export const vmGunMat = make({ GUN: 1, VM: 1 }, { uDetail: gunMat.uniforms.uDetail }); vmGunMat.side = THREE.DoubleSide;
+export const vmGunMat = make({ GUN: 1, VM: 1, AO: 1 }, { uDetail: gunMat.uniforms.uDetail, ...aoVm }); vmGunMat.side = THREE.DoubleSide;
+export const picGunMat = make({ GUN: 1, AO: 1 }, { uDetail: gunMat.uniforms.uDetail, ...aoPic }); picGunMat.side = THREE.DoubleSide;
 
 // ───────── textures
 export const bitmap = async (url, o) => createImageBitmap(new Blob([await get(url)]), o);
@@ -290,11 +318,12 @@ export async function loadSurfaces(keys, size, aniso) {
   const names = [...new Set(keys.map((k) => SURF[k].tex))], n = names.length;
   const A = new Uint8Array(size * size * 4 * n), B = new Uint8Array(size * size * 4 * n);
   await Promise.all(names.map(async (t, i) => { const [a, b] = await Promise.all([layerPixels(t, size), layerPixels(t + '_n', size)]); A.set(a, i * size * size * 4); B.set(b, i * size * size * 4); }));
+  const lin = Float32Array.from({ length: 256 }, (_, v) => (v /= 255) <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4), mean = names.map((_, i) => { let s = 0, c = 0; for (let k = i * size * size * 4 + 1, e = k + size * size * 4; k < e; k += 28) { s += lin[A[k]]; c++; } return Math.max(0.02, s / c); });      // average brightness of each surface, so the shader does not have to look it up per pixel
   pixels.clear();
   const mk = (d, srgb) => { const t = new THREE.DataArrayTexture(d, size, size, n); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.minFilter = THREE.LinearMipmapLinearFilter; t.magFilter = THREE.LinearFilter; t.generateMipmaps = true; t.anisotropy = aniso; if (srgb) t.colorSpace = THREE.SRGBColorSpace; t.needsUpdate = true; t.onUpdate = () => { t.image.data = null; t.onUpdate = null; }; return t; };
   worldU.uTexA.value?.dispose(); worldU.uTexN.value?.dispose();
   worldU.uTexA.value = mk(A, true); worldU.uTexN.value = mk(B, false);
-  ids.forEach((k, i) => { const s = SURF[k]; worldU.uM1.value[i].set(Math.max(0, names.indexOf(s.tex)), s.metal, s.rough, s.gain || 1); worldU.uM2.value[i].set(s.n, s.grid, s.glow, 0); });
+  ids.forEach((k, i) => { const s = SURF[k]; worldU.uM1.value[i].set(Math.max(0, names.indexOf(s.tex)), s.metal, s.rough, s.gain || 1); worldU.uM2.value[i].set(s.n, s.grid, s.glow, mean[worldU.uM1.value[i].x]); });
 }
 
 // Raw RGBE (256×128) → half-float equirect with mips, used for blurred reflections.

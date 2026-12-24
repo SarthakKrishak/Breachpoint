@@ -3,10 +3,10 @@
 import { launch } from './cdp.mjs';
 const arg = (k, d) => (process.argv.find((a) => a.startsWith(`--${k}=`)) || `=${d}`).split('=')[1], [out = 'shots', filter = ''] = process.argv.slice(2).filter((a) => !a.startsWith('--')), re = new RegExp(filter || '.');
 const EYE = 1.62, VIEWS = {
-  nightfall: { street: [-26, EYE, -20, -2.3, 0], yard: [21, EYE, -9, 2.2, 0.02], front: [0, EYE, -20, Math.PI, 0.05], hall: [-15, EYE, 0, -2.4, 0], siteA: [10, EYE, 14, 0.8, -0.05], top: [0, 48, 34, 0, -0.95] },
-  dune: { mid: [3.5, EYE, -27, 2.9, 0], court: [-16, EYE, -14, -2.2, 0.03], arch: [8, EYE, 2, 2.2, 0], in: [-14, EYE, 6, -2.4, 0], street: [24, EYE, -20, 2.5, 0.05], top: [0, 52, 40, 0, -0.95] },
-  highrise: { lobby: [-24, EYE, -16, -2.2, 0], corridor: [-26, EYE, 0, -Math.PI / 2, 0], office: [10, EYE, -14, 2.4, 0], meeting: [18, EYE, -12, -2.2, -0.05], servers: [16, EYE, 8, -2.4, -0.05], kitchen: [17, EYE, -12, -0.62, -0.2], window: [-20, EYE, 18, 0.7, 0.02] },
-  breakwater: { road: [-20, EYE, -17, -1.9, 0.05], quay: [34, EYE, -30, Math.PI - 0.12, 0.12], yard: [26, EYE, 4, 1.7, 0], hall: [-28.5, EYE, 0.5, -2.5, 0], spawn: [2, EYE, -29, Math.PI, 0.04], west: [-34, EYE, 28, -0.35, 0.05], cranes: [6, EYE, -24, -2.1, 0.3], top: [0, 50, 40, 0, -0.95] },
+  nightfall: { spawn: [-6, EYE, -44, 2.6, 0], road: [-40, EYE, -18, -1.75, 0.03], front: [8, EYE, -24.6, 2.5, 0.05], hall: [-15, EYE, -8, -2.4, 0], garage: [-30, EYE, -0.6, 2.4, -0.03], yard: [29.6, EYE, 6, -2.2, 0.03], alley: [-25, EYE, 27, 0.2, 0.05], back: [-14, EYE, 26.4, -1.5, 0.05], top: [0, 66, 52, 0, -0.93] },
+  dune: { spawn: [6, EYE, -45, 2.6, 0], street: [-20, EYE, -26, -1.9, 0.03], court: [0, EYE, -16.4, 3.0, 0.03], house: [-14, EYE, -2, -2.4, 0], ruins: [-31, EYE, 22.6, 0.75, 0], market: [31, EYE, 18.8, -0.9, 0], west: [-51, EYE, -6, -2.9, 0.04], back: [23, EYE, 25, 1.2, 0.05], top: [0, 68, 56, 0, -0.93] },
+  highrise: { lobby: [-8, EYE, -27, -0.9, 0], reception: [-12, EYE, -12, -0.75, 0], ring: [-11.6, EYE, 10, -0.05, 0], lifts: [-9.6, EYE, 1.2, -1.5, 0], office: [-14.4, EYE, -23, 1.15, 0], siteA: [-20.4, EYE, 4, 2.0, -0.03], servers: [21, EYE, 2, -2.3, -0.03], cafe: [12, EYE, 25, 0.9, -0.03], kitchen: [14, EYE, -21, -0.8, -0.05], window: [-27, EYE, 33, 0.7, 0.02] },
+  breakwater: { spawn: [-4, EYE, -45, 2.9, 0.02], road: [-20, EYE, -23, -1.75, 0.05], quay: [51, EYE, -30, 2.95, 0.12], yard: [39, EYE, 7, 1.7, 0], hall: [-42.5, EYE, 3.5, -2.5, 0], customs: [-11, EYE, 2, -1.2, 0], lane: [-14, EYE, 14, 0.12, 0.03], stacks: [23.6, EYE, -25, -0.6, 0.1], cranes: [22, EYE, -24, -2.1, 0.3], top: [0, 64, 54, 0, -0.93] },
 };
 const b = await launch({ width: 1600, height: 900 });
 try {

@@ -14,7 +14,7 @@ export const GEAR = { vest: { id: 'vest', name: 'Body armour', note: 'Takes a th
 export const VEST = { full: 100, keep: 0.66, wear: 0.5 };      // keep: share of the damage that gets through. wear: armour lost per point of damage
 export const KIT_TIME = 3;
 // what the kill with this weapon is worth
-export const bounty = (w) => (w === 'melee' ? 1500 : w === 'sniper' ? 100 : w === 'shotgun' || w === 'autosg' ? 900 : w === 'smg' || w === 'pdw' ? 600 : 300);
+export const bounty = (w) => (w === 'melee' || w === 'knife' ? 1500 : w === 'sniper' ? 100 : w === 'shotgun' || w === 'autosg' ? 900 : w === 'smg' || w === 'pdw' ? 600 : 300);
 
 // equipment: { w0, w1: weapon ids or null, bag: { frag, … }, vest: 0 … 100, kit }
 export const bare = () => ({ w0: null, w1: 'pistol', bag: { frag: 0, flash: 0, smoke: 0, fire: 0 }, vest: 0, kit: false });

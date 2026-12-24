@@ -1,6 +1,6 @@
 // A picture of a gun with a finish for the loadout page, made by the game's own renderer in the light of the map that is loaded behind the menu.
 import * as THREE from 'three';
-import { gunMat, propMat, skinMat } from './core.js';
+import { gunMat, propMat, setJoints, skinMat } from './core.js';
 import { gunMesh } from './guns.js';
 
 export function gunPicture(r, id, optic, skin, W = 1000, H = 400) {
@@ -8,7 +8,7 @@ export function gunPicture(r, id, optic, skin, W = 1000, H = 400) {
   if (id === 'pistol' && r.vm.p11) {                                    // the scanned pistol belongs to the view model: its parts, with ordinary materials
     r.vm.set('pistol', 0, optic, skin); const own = r.vm.gun.userData; r.vm.gun.userData = {}; m = r.vm.gun.clone(); r.vm.gun.userData = own; const parts = r.vm.p11.parts, slide = parts.find((p) => p.name === 'slide'), u = r.vm.pm[parts.indexOf(slide)].uniforms, sk = propMat({ d: u.tD.value, n: u.tN.value, a: u.tA.value }, { ao: 1, skin });
     m.traverse((n) => { if (!n.isMesh) return; const i = r.vm.pm.indexOf(n.material); n.material = i >= 0 ? parts[i].mat : n.material === r.vm.ps?.[skin] ? sk : gunMat; });
-  } else { m = gunMesh(id, optic); const k = skinMat(skin, false); m.traverse((n) => { if (n.isMesh) n.material = k; }); }
+  } else { m = gunMesh(id, optic); setJoints(m.userData.joints, true); const k = skinMat(skin, false); m.traverse((n) => { if (n.isMesh) n.material = k; }); }
   m.traverse((n) => { n.layers.set(0); n.visible = true; n.frustumCulled = false; }); m.position.set(0, 0, 0); m.rotation.set(0, 0, 0); s.add(m); s.updateMatrixWorld(true); const box = new THREE.Box3().setFromObject(m), ct = box.getCenter(new THREE.Vector3()), p = new THREE.Group();
   p.position.set(at.x ?? at[0], 1.7, at.z ?? at[1]); p.rotation.set(0.1, Math.PI / 2 + 0.32, 0); s.add(p); p.add(m); m.position.copy(ct).negate(); s.updateMatrixWorld(true);
   box.makeEmpty(); const v = new THREE.Vector3(); m.traverse((n) => { if (!n.isMesh) return; const a = n.geometry.attributes.position; for (let i = 0; i < a.count; i++) box.expandByPoint(v.fromBufferAttribute(a, i).applyMatrix4(n.matrixWorld)); });

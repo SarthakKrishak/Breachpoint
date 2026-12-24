@@ -2,23 +2,24 @@
 // in-browser simulation (bots) and the server (online).
 import { MAPS } from '/shared/maps.js';
 import { buildWorld } from '/shared/sim.js';
-import { PLAYER, PHASE, isFrozen, WEAPONS, MODES, SIDES, BOT_LEVELS, NADES, NADE_SLOTS, NADE_IDS, SLOTS, held, opticFor, shotSpread, spreadOffset, recoilKick } from '/shared/constants.js';
+import { PLAYER, PHASE, isFrozen, WEAPONS, MODES, SIDES, BOT_LEVELS, NADES, NADE_SLOTS, NADE_IDS, KNIFE, MELEE, WHEEL, held, opticFor, shotSpread, spreadOffset, recoilKick } from '/shared/constants.js';
 import { forward, rightVec, wrapAngle } from '/shared/physics.js';
 import { stepMovement, eyePos, wishDir } from '/shared/movement.js';
 import { tableSlots, lookSlot, PICK_RANGE } from '/shared/arena.js';
 import { Hud, REASONS } from './hud.js';
 import { flight } from './arc.js';
+import { floorAt } from './gfx/floors.js';
 import { trade, spent } from '/shared/economy.js';
 import { CODE, typed } from './gfx/display.js';
 
-const COUNT = { 2: 'fg', 3: 'fl', 4: 'sm', 5: 'fi' }, GEAR_KEYS = { smoke: 4, burn: 5, frag: 2, flash: 3, primary: 0, secondary: 1 };      // slot → its number in a snapshot, action → slot
+const COUNT = { 2: 'fg', 3: 'fl', 4: 'sm', 5: 'fi' }, GEAR_KEYS = { smoke: 4, burn: 5, frag: 2, flash: 3, primary: 0, secondary: 1, knife: KNIFE };      // slot → its number in a snapshot, action → slot
 const $ = (id) => document.getElementById(id), lerp = (a, b, t) => a + (b - a) * t, lerpAngle = (a, b, t) => a + wrapAngle(b - a) * t, clamp = (x, a, b) => Math.max(a, Math.min(b, x));
 
 export class Game {
   constructor({ renderer, audio, input, settings, conn, save, onEnd }) {
     Object.assign(this, { r: renderer, audio, input, settings, conn, save, onEnd });
     this.snaps = []; this.offset = null; this.delay = conn.local ? 0.02 : 0.04; this.ages = []; this.ageN = 0; this.states = new Map(); this.list = []; this.roster = []; this.latest = null; this.mine = null; this.active = false; this.ui = 'live'; this.kills = 0; this.tally = new Map(); this.semi = {}; this.spotted = new Map();
-    this.shots = []; this.seq = Math.floor(Math.random() * 1e6); this.nextFire = 0; this.lastShot = -9; this.shotIdx = 0; this.mag = 0; this.bloom = 0; this.spread = 0.03; this.kickP = this.kickY = 0; this.pool = 0; this.lean = 0; this.slot = 0; this.slotAt = -9; this.seqs = { gadgetSeq: 0, meleeSeq: 0, cookSeq: 0, throwSeq: 0 }; this.lastGun = 0; this.throws = 0; this.cook = null; this.backAt = 0; this.typed = new Map(); this.reloadT = 0; this.sendT = 0; this.stepOff = 0; this.dist = 0; this.airT = 0; this.flashT = 0; this.hurtK = 0; this.deadK = 0; this.deathAt = -99; this.specId = null; this.fps = 0; this.fpsN = 0; this.fpsT = 0; this.vmState = {}; this.nadeAt = -9; this.steps = new Map(); this.t = 0;
+    this.shots = []; this.seq = Math.floor(Math.random() * 1e6); this.nextFire = 0; this.lastShot = -9; this.shotIdx = 0; this.mag = 0; this.bloom = 0; this.spread = 0.03; this.kickP = this.kickY = 0; this.pool = 0; this.lean = 0; this.slot = 0; this.slotAt = -9; this.cuts = 0; this.seqs = { gadgetSeq: 0, stabSeq: 0, meleeSeq: 0, cookSeq: 0, throwSeq: 0 }; this.lastGun = 0; this.throws = 0; this.cook = null; this.backAt = 0; this.typed = new Map(); this.reloadT = 0; this.sendT = 0; this.stepOff = 0; this.dist = 0; this.airT = 0; this.flashT = 0; this.hurtK = 0; this.deadK = 0; this.deathAt = -99; this.specId = null; this.fps = 0; this.fpsN = 0; this.fpsT = 0; this.vmState = {}; this.nadeAt = -9; this.steps = new Map(); this.t = 0;
     conn.onMessage = (m) => this.onMessage(m); this.bind();
   }
 
@@ -68,7 +69,7 @@ export class Game {
       if (this.ui !== 'live') return;
       const ms = this.mine, now = this.t;
       if (a === 'swap') this.cycle(1); else if (a === 'prev') this.cycle(-1); else if (a in GEAR_KEYS) this.setSlot(GEAR_KEYS[a]); else if (a === 'reload') this.reloadT = 0.2; else if (a === 'score') this.score(true);
-      else if (a === 'melee' && ms?.al && !this.cook && now - (this.meleeAt || -9) > 0.65) { this.meleeAt = now; this.seqs.meleeSeq++; this.r.vm.melee(); this.audio.swing(); } else if (a === 'gadget') this.seqs.gadgetSeq++;
+      else if (a === 'melee' && ms?.al && !this.cook) this.strike(this.slot === KNIFE ? 'slash' : 'strike'); else if (a === 'gadget') this.seqs.gadgetSeq++;
       else if (a === 'mode' && ms && held(ms.w).modes) { this.semi[ms.w] = !this.semi[ms.w]; this.audio.click(null, 3200); }
       else if (a === 'prone') this.prone = !this.prone; else if (a === 'jump' && this.prone) { this.prone = false; this.stood = true; } else if (a === 'crouch') { this.prone = false; if (this.settings.crouchToggle) this.crouchOn = !this.crouchOn; }
       else if (a === 'leanL' || a === 'leanR') { const d = a === 'leanL' ? -1 : 1; this.lastLean = d; if (!this.settings.leanHold) this.lean = this.lean === d ? 0 : d; }
@@ -76,8 +77,13 @@ export class Game {
     I.on('up', (a) => { if (a === 'score') this.score(false); if (a === 'jump') this.stood = false; });
     I.on('aim', () => { if (this.settings.adsToggle) this.adsOn = !this.adsOn; }); I.on('click', () => { if (this.mine && !this.mine.al) this.cycleSpec(); });
   }
-  has(s) { const m = this.mine; return !m || (s === 0 ? !!m.p0 : s === 1 ? true : m[COUNT[s]] > 0); }
-  cycle(d) { for (let i = 1; i < SLOTS; i++) { const s = (this.slot + d * i + SLOTS * 2) % SLOTS; if (this.has(s)) return this.setSlot(s); } }
+  has(s) { const m = this.mine; return !m || (s === 0 ? !!m.p0 : s === 1 || s === KNIFE ? true : m[COUNT[s]] > 0); }
+  cycle(d) { const n = WHEEL.length, at = WHEEL.indexOf(this.slot); for (let i = 1; i < n; i++) { const s = WHEEL[(at + d * i + n * 2) % n]; if (this.has(s)) return this.setSlot(s); } }
+  // a blow with the gun, or the knife: 'strike', 'slash' or 'stab'
+  strike(kind) {
+    const M = MELEE[kind], ms = this.mine; if (this.t < (this.nextCut || 0) || ms.act || (M.k && (ms.sl !== KNIFE || this.t - this.slotAt < 0.45))) return;
+    this.nextCut = this.t + M.every; this.seqs[kind === 'stab' ? 'stabSeq' : 'meleeSeq']++; this.r.vm.melee(M.k); this.audio.swing(null, M.k); if (M.k) this.cuts++;
+  }
   setSlot(s) { if (!this.has(s) || s === this.slot || this.cook) return; this.slot = s; this.backAt = 0; if (s < 2) this.lastGun = s; this.slotAt = this.t; this.adsOn = false; }
 
   // ───────── money. The server decides; the same rules here only show what is possible.
@@ -131,7 +137,7 @@ export class Game {
       case 'rl': { const w = WEAPONS[e.w]; if (me) { this.adsOn = false; R.vm.reload(w.shell ? w.reload : e.d, !!e.x); A.reload(null, e.w, w.shell ? w.reload : e.d, e.x); this.rack = w.shell && e.x; } else if (st && this.near(st, 16)) A.reload([st.x, st.y + 1.2, st.z], e.w, w.shell ? w.reload : e.d, e.x); break; }
       case 'rs': if (me) { A.shell(null); const w = held(this.mine.w); if (this.mine.rl) R.vm.reload(w.shell, false); else if (this.rack) { const v = R.vm.s; v.act = v.actD = 0.4; v.actK = 'pump'; A.pump(null, 0.08); this.rack = 0; } } else if (st && this.near(st, 14)) A.shell([st.x, st.y + 1.2, st.z]); break;
       case 'dry': if (me) A.click(null, 3000); break;
-      case 'sw': if (me) A.draw(); break;
+      case 'sw': if (me) { if (e.slot === KNIFE) A.blade(); else A.draw(); } break;
       case 'pick': if (me) { this.slot = 0; this.slotAt = this.t; A.draw(); H.center('', 1.4, `${WEAPONS[e.w].name} equipped`); } break;
       case 'plant': this.hero = [e.id, 'for planting the device']; H.center('The device has been planted', 3, '40 seconds to detonation'); A.say('plant'); A.clicks([e.x, e.y + 0.1, e.z], [[0, 700, 0.9, 0.07], [0.09, 1500, 0.5, 0.04]], 0.6); break;
       case 'defuse': this.hero = [e.id, 'for defusing the device']; break;
@@ -146,7 +152,7 @@ export class Game {
       case 'boom': R.removeCharge(e.id); R.explosion(e.x, e.y, e.z, 0.7); A.boom([e.x, e.y, e.z], 0.7); this.concuss(e, 5); break;
       case 'devBoom': { R.detonation(e.x, e.y, e.z); A.detonation([e.x, e.y, e.z]); const d = Math.hypot(e.x - this.me.x, e.z - this.me.z); if (d < 26) { setTimeout(() => { if (!this.dead) A.deafen((1 - d / 26) * 3); }, 260 + d * 3); this.flashT = Math.max(this.flashT, 0.45 * (1 - d / 26)); } break; }
       case 'nope': if (me) H.center('', 1.3, 'Aim at a breakable wall or barricade'); break;
-      case 'melee': if (!me && st) A.swing([st.x, st.y + 1.2, st.z]); break;
+      case 'melee': if (!me && st) { A.swing([st.x, st.y + 1.2, st.z], e.k); if (e.id === this.specId) R.vm.melee(e.k); else R.players.get(e.id)?.op.strike(e.k); } break;
       case 'smash': A.smash([e.x, e.y, e.z]); R.fx.smoke(e.x, e.y, e.z, 0xd8d2c4, 1.2, 1.2, 0.4, 0, 0.3, 0); break;
       case 'clank': A.clank([e.x, e.y, e.z]); R.fx.sparks(e.x, e.y, e.z, 8, 3, 0.2); break;
       case 'roundEnd': {
@@ -221,12 +227,13 @@ export class Game {
       const auto = def.auto && !this.semi[def.id]; if (this.t - this.lastShot > 0.28) this.shotIdx = 0; let trig = auto ? I.down('fire') || I.pressed : I.pressed || (this.buffer > this.t); if (I.pressed && !auto && this.nextFire > this.t && this.nextFire - this.t < 0.16) this.buffer = this.nextFire + 0.03;
       if (trig && (!ms.rl || (def.shell && this.mag > 0))) { if (this.mag > 0) { if (this.nextFire < this.t - dt) this.nextFire = this.t; for (let n = 0; this.nextFire <= this.t && this.mag > 0 && n < (auto ? 3 : 1); n++) { this.fire(def, eye, yaw, pitch, ads); this.nextFire += 60 / def.rpm; this.buffer = 0; } } else if (I.pressed) { this.audio.click(null, 3000); this.reloadT = 0.2; } }
     }
+    if (alive && act && ms && this.slot === KNIFE) { if (I.down('aim')) this.strike('stab'); else if (I.pressed || I.down('fire')) this.strike('slash'); }
     I.pressed = false;
 
     // tell the simulation, then let it run
     this.looking = this.arena && alive && (phase === PHASE.PREP || phase === PHASE.ACTION) ? lookSlot(this.slots, side, eye[0], eye[1], eye[2], ...forward(yaw, pitch), frozen ? PICK_RANGE : undefined) : null; if (this.looking !== this.wasLook) { this.wasLook = this.looking; R.highlightSlot(this.looking); }
     this.reloadT = Math.max(0, this.reloadT - dt); this.sendT += dt;
-    if (!halted && (this.conn.local || this.sendT > 1 / 63 || this.shots.length)) { this.sendT = 0; this.conn.send({ t: 'in', walk, ads: adsWant, shots: this.shots, reload: this.reloadT > 0, interact: act && I.down('use'), ...this.seqs, slot: this.slot, lean, yaw, pitch, pos: alive ? [me.x, me.y, me.z] : null, h: me.height, tp: this.tp || 0, loadout: this.training ? this.trGun || this.settings.primary || null : this.settings.primary || null, sidearm: this.settings.sidearm || 'pistol' }); this.shots = []; }
+    if (!halted && (this.conn.local || this.sendT > 1 / 63 || this.shots.length)) { this.sendT = 0; this.conn.send({ t: 'in', walk, ads: adsWant, shots: this.shots, reload: this.reloadT > 0, interact: act && I.down('use'), ...this.seqs, view: this.viewTick, slot: this.slot, lean, yaw, pitch, pos: alive ? [me.x, me.y, me.z] : null, h: me.height, tp: this.tp || 0, loadout: this.training ? this.trGun || this.settings.primary || null : this.settings.primary || null, sidearm: this.settings.sidearm || 'pistol' }); this.shots = []; }
     this.conn.tick(raw); this.interpolate();
 
     // camera
@@ -284,7 +291,7 @@ export class Game {
   }
   surface(x, y, z) {
     if (y > 0.05) { let m = null; this.world.query(x - 0.1, y - 0.08, z - 0.1, x + 0.1, y + 0.02, z + 0.1, (b) => { m = b.mat; return true; }); if (m) return /metal|container|car_|truck|barrel|rack|roof$|reinforced|glass|crane/.test(m) ? 'metal' : /crate|wood|desk|table|plywood|palm/.test(m) ? 'wood' : m === 'counter' ? 'tile' : 'concrete'; }
-    if (this.map.theme === 'desert') return x > -20 && x < 20 && z > 0 && z < 20 && (x < -6 || x > 6) ? 'concrete' : 'gravel'; return this.map.theme === 'office' ? 'carpet' : 'concrete';
+    return floorAt(this.map, x, z);
   }
   mates() { return this.list.filter((p) => p.al && p.t === this.me.team && p.id !== this.myId); }
   spectate() { if (this.t - this.deathAt < 2.4) return null; const m = this.mates(); if (!m.length) return this.specId = null; if (!m.some((p) => p.id === this.specId)) this.specId = m[0].id; return this.specId; }

@@ -94,8 +94,8 @@ export class InputWriter {
   // → the text to send, or null if nothing has changed for a moment
   message(i, now) {
     const w = this.was, m = { t: 'in', yaw: r5(i.yaw), pitch: r5(i.pitch) }; for (const k of ['walk', 'ads', 'reload', 'interact']) if (i[k]) m[k] = 1; if (i.lean) m.lean = r3(i.lean);
-    for (const k of ['slot', 'tp', 'gadgetSeq', 'meleeSeq', 'cookSeq', 'throwSeq', 'loadout', 'sidearm']) if (i[k] !== w[k]) m[k] = w[k] = i[k];
-    if (m.tp !== undefined) w.pos = ''; if (i.pos) { const pos = i.pos.map(r3), h = r3(i.h), k = pos + ',' + h; if (k !== w.pos) { w.pos = k; m.pos = pos; if (h !== 1.8) m.h = h; } }
+    for (const k of ['slot', 'tp', 'gadgetSeq', 'meleeSeq', 'stabSeq', 'cookSeq', 'throwSeq', 'loadout', 'sidearm']) if (i[k] !== w[k]) m[k] = w[k] = i[k];
+    if (m.meleeSeq || m.stabSeq) m.mv = i.view | 0; if (m.tp !== undefined) w.pos = ''; if (i.pos) { const pos = i.pos.map(r3), h = r3(i.h), k = pos + ',' + h; if (k !== w.pos) { w.pos = k; m.pos = pos; if (h !== 1.8) m.h = h; } }
     if (i.shots?.length) m.shots = i.shots.map(([n, y, p, t]) => [n, r5(y), r5(p), t]);
     const text = JSON.stringify(m); if (text === this.text && now - this.at < 0.1) return null; this.text = text; this.at = now; return text;
   }

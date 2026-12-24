@@ -6,7 +6,8 @@ import { Display, CODE, typed, mmss } from './display.js';
 import { loadProp } from './props.js';
 import { reticleTexture } from './sprites.js';
 import { Arms, handsReady } from './hands.js';
-import { vmGunMat } from './core.js';
+import { vmGunMat, setJoints } from './core.js';
+import { work } from './bodies.js';
 import { WEAPONS } from '/shared/constants.js';
 import { beats, falls } from '../reload.js';
 
@@ -38,13 +39,13 @@ void main() { vec2 n = vC.xy / vC.w * vec2(asp, 1.) / R; vec2 q = n / M; float c
 
   set(id, team, optic, skin = null) {
     const key = id + team + optic + handsReady() + skin; this.last = [id, team, optic, skin]; if (this.key === key) return; const same = this.id === id && this.key; this.key = key; this.id = id; if (this.gun) this.hold.remove(this.gun);
-    const g = this.gun = gunMesh(id, optic, false, skin), U = this.U = g.userData; if (id === 'pistol' && this.p11) this.scanPistol(g, U, skin);
+    const g = this.gun = gunMesh(id, optic, false, skin), U = this.U = g.userData; setJoints(U.joints); if (id === 'pistol' && this.p11) this.scanPistol(g, U, skin);
     for (const k of PARTS) if (U[k]) U[k].userData.p = U[k].position.clone(); this.hold.remove(this.screen); if (U.screen) { const [x, y, z, w, h] = U.screen; this.screen.position.set(x, y, z); this.screen.scale.set(w, h, 1); this.hold.add(this.screen); } this.hold.add(g); this.setLayer(g);
     const o = U.optic, r = o.reticle; this.lens.visible = !!U.magnified; this.win.visible = !!U.win; if (r) this.lens.material.uniforms.ret.value = this.win.material.uniforms.ret.value = reticleTexture(r);
     if (U.magnified) { this.hold.add(this.lens); this.lens.scale.setScalar(U.eyeR * 0.985); this.lens.position.set(0, U.axisY, U.eyeZ + 0.004); this.scope.R = this.lens.material.uniforms.R.value = U.eyeR / RELIEF[o.kind] / TV; this.scope.mag = o.mag; }
     if (U.win) { const w = U.win; this.hold.add(this.win); this.win.position.set(0, w.y, w.z); this.win.scale.set(w.r ? w.r * 2 : w.w, w.r ? w.r * 2 : w.h, 1); this.win.material.uniforms.round.value = w.r ? 1 : 0; this.win.material.uniforms.size.value = RET[r] || 0.03; }
     if (handsReady()) { if (!this.arm) { this.arm = new Arms(); this.root.add(this.arm.root); } this.arm.team = team; }
-    if (!same) { this.s.sw = 0.5; this.s.re = this.s.act = this.s.pull = this.s.cock = this.s.nade = 0; }
+    if (!same) { this.s.sw = 0.5; this.s.cut = this.s.melee = this.s.re = this.s.act = this.s.pull = this.s.cock = this.s.nade = 0; }
   }
   scanPistol(g, U, skin) {
     g.clear(); const t = new THREE.Group(); t.rotation.y = Math.PI / 2; g.add(t); this.pm ||= this.p11.parts.map((p) => { const u = p.mat.uniforms, m = propMat({ d: u.tD.value, n: u.tN.value, a: u.tA.value }, { ao: 1, vm: true }); return m; });
@@ -56,12 +57,12 @@ void main() { vec2 n = vC.xy / vC.w * vec2(asp, 1.) / R; vec2 q = n / M; float c
   fire(def) {
     const s = this.s, a = s.ads, big = Math.min(1.6, def.recoil / 0.0125 * 0.55 + 0.4), sc = this.U.magnified ? 1 - 0.85 * a : 1; s.vz += 0.95 * big * (1 - a * 0.45) * sc; s.vr += (2.1 * big * (1 - a * 0.72)) * sc; s.vy += (Math.random() - 0.5) * 1.7 * big * (1 - a * 0.6) * sc; s.act = def.action ? 60 / def.rpm * 0.92 : 0; s.actD = s.act; s.actK = def.action; s.slideBack = 1;
   }
-  reload(d, empty) { this.s.re = this.s.rd = d; this.s.empty = empty; this.s.k0 = 0; } cancel() { this.s.re = 0; } melee() { this.s.melee = 0.4; } throwNade() { this.s.nade = 0.42; this.s.re = 0; } land(v) { this.s.land = Math.min(0.05, v * 0.006); }
+  reload(d, empty) { this.s.re = this.s.rd = d; this.s.empty = empty; this.s.k0 = 0; } cancel() { this.s.re = 0; } melee(kind = 0) { const s = this.s; if (this.id === 'knife') { s.cutK = kind === 2 ? 2 : s.cutK === 0 && s.t - s.cutAt < 1.4 ? 1 : 0; s.cut = s.cutD = kind === 2 ? 0.85 : 0.46; s.cutAt = s.t; } else s.melee = 0.4; } throwNade() { this.s.nade = 0.42; this.s.re = 0; } land(v) { this.s.land = Math.min(0.05, v * 0.006); }
   busy() { return this.s.re > 0 || this.s.sw > 0.12 || this.s.melee > 0 || this.s.nade > 0; }
 
   update(dt, st) {
     const s = this.s; this.root.visible = st.visible; if (!st.visible || !this.gun) { s.raw = s.ads = 0; this.scope.k = 0; return; }
-    this.loader.visible = this.shell.visible = false; if (this.U.item) return this.item(dt, st, s); const U = this.U, pistol = U.isPistol, want = st.ads && !this.busy() ? 1 : 0, rate = dt / Math.max(0.08, st.adsTime || 0.3); s.raw = want ? Math.min(1, s.raw + rate) : Math.max(0, s.raw - rate * 1.25); const a = s.ads = s.raw * s.raw * (3 - 2 * s.raw), h = 1 - a;
+    const J = this.U.joints; if (J?.todo && work(J, 2)) setJoints(J); this.loader.visible = this.shell.visible = false; s.t = (s.t || 0) + dt; if (this.id === 'knife') return this.blade(dt, st, s); if (this.U.item) return this.item(dt, st, s); const U = this.U, pistol = U.isPistol, want = st.ads && !this.busy() ? 1 : 0, rate = dt / Math.max(0.08, st.adsTime || 0.3); s.raw = want ? Math.min(1, s.raw + rate) : Math.max(0, s.raw - rate * 1.25); const a = s.ads = s.raw * s.raw * (3 - 2 * s.raw), h = 1 - a;
     for (let n = Math.ceil(dt / 0.008), d = dt / n; n--;) { s.vz += (-520 * s.kz - 34 * s.vz) * d; s.kz += s.vz * d; s.vr += (-330 * s.kr - 25 * s.vr) * d; s.kr += s.vr * d; s.vy += (-300 * s.ky - 24 * s.vy) * d; s.ky += s.vy * d; }
     const sk = Math.min(1, dt * 11); s.sx += (Math.max(-60, Math.min(60, st.mdx)) * 0.00075 - s.sx) * sk; s.sy += (Math.max(-60, Math.min(60, st.mdy)) * 0.00075 - s.sy) * sk; s.lean += ((st.lean || 0) - s.lean) * Math.min(1, dt * 10); s.land *= Math.exp(-7 * dt); s.air += ((st.air ? 1 : 0) - s.air) * Math.min(1, dt * 8); s.bob = st.phase || 0;
     const mv = Math.min(1, st.speed / 4.6), ba = mv * h, t = performance.now() / 1000, br = h, run = st.speed > 3.6 && !st.ads ? h : 0; s.run = (s.run || 0) + (run - (s.run || 0)) * Math.min(1, dt * 7);
@@ -90,6 +91,25 @@ void main() { vec2 n = vC.xy / vC.w * vec2(asp, 1.) / R; vec2 q = n / M; float c
     // optics
     const u = this.lens.material.uniforms, w = this.win.material.uniforms; w.uTan.value.set(st.tan * this.aspect, st.tan); u.ads.value = w.ads.value = a; this.scope.k = U.magnified ? sm(0.3, 0.75, a) : 0;
     if (U.magnified) { _a.set(0, U.axisY, U.eyeZ).applyEuler(this.hold.rotation).add(p); const z = -_a.z * TV; this.scope.cx = _a.x / z; this.scope.cy = _a.y / z; u.off.value.set(this.scope.cx, this.scope.cy).divideScalar(this.scope.R); this.scope.r = U.eyeR / z; }
+  }
+
+  // The knife: held low with the point up, two slashes that alternate, and a stab
+  blade(dt, st, s) {
+    const p = this.hold.position, A = this.arm, t = performance.now() / 1000, sk = Math.min(1, dt * 11), run = st.speed > 3.2 ? 1 : 0; s.raw = s.ads = this.scope.k = 0; s.sw = Math.max(0, s.sw - dt); s.cut = Math.max(0, (s.cut || 0) - dt); s.run = (s.run || 0) + (run - (s.run || 0)) * Math.min(1, dt * 6); s.land *= Math.exp(-7 * dt); s.bob = st.phase || 0; s.air += ((st.air ? 1 : 0) - s.air) * Math.min(1, dt * 8);
+    s.sx += (Math.max(-60, Math.min(60, st.mdx)) * 0.00075 - s.sx) * sk; s.sy += (Math.max(-60, Math.min(60, st.mdy)) * 0.00075 - s.sy) * sk; s.lean += ((st.lean || 0) - s.lean) * Math.min(1, dt * 10);
+    const mv = Math.min(1, st.speed / 4.6), sw = sm(0, 0.5, s.sw), swing = Math.sin(s.bob), k = s.cut > 0 ? 1 - s.cut / s.cutD : 1, work = s.work = Math.max(0, Math.min(1, (s.work || 0) + (st.work ? dt * 5 : -dt * 4)));
+    // [time, ease, x, y, z, pitch, yaw, roll] on top of the way it is carried
+    const C = [
+      [[0, 's', 0, 0, 0, 0, 0, 0], [0.2, 'o', 0.05, 0.055, 0.04, 0.15, -0.5, -0.55], [0.46, 'i', -0.17, 0.0, -0.13, -0.62, 0.75, 0.95], [0.6, 'o', -0.25, -0.045, -0.06, -0.6, 1.0, 1.15], [1, 's', 0, 0, 0, 0, 0, 0]],
+      [[0, 's', 0, 0, 0, 0, 0, 0], [0.22, 'o', -0.23, 0.0, -0.01, -0.45, 1.15, 0.75], [0.48, 'i', -0.02, 0.035, -0.14, -0.72, 0.1, -0.35], [0.62, 'o', 0.07, 0.03, -0.05, -0.5, -0.5, -0.7], [1, 's', 0, 0, 0, 0, 0, 0]],
+      [[0, 's', 0, 0, 0, 0, 0, 0], [0.24, 'o', 0.02, 0.0, 0.1, -0.35, -0.12, -0.1], [0.36, 'i', -0.07, 0.008, -0.17, -0.82, 0.1, 0.32], [0.5, 'o', -0.072, 0.006, -0.155, -0.78, 0.08, 0.36], [1, 's', 0, 0, 0, 0, 0, 0]],
+    ][s.cutK || 0], [x, y, z, a, b, c] = track(k, C), h = s.run * (1 - Math.min(1, s.cut * 5));
+    p.set(0.128 + x + h * 0.012 - s.sx * 0.8 + Math.sin(s.bob) * 0.008 * mv, -0.138 + y - h * 0.03 - sw * 0.26 - s.land + s.air * 0.015 + s.sy * 0.8 + Math.sin(t * 1.5) * 0.0016 - work * 0.2 + (h ? swing * 0.022 * h : -Math.abs(Math.cos(s.bob)) * 0.008 * mv), -0.335 + z + h * swing * 0.05);
+    this.hold.rotation.set(-0.72 + a + s.sy * 0.9 - sw * 1.1 + h * (swing * 0.16 - 0.12) - work * 0.5, 0.42 + b - s.sx * 1.2 - sw * 0.5, 0.3 + c - s.lean * 0.12 - s.sx * 0.8 + sw * 0.6, 'YXZ'); const q = _q.setFromEuler(this.hold.rotation); this.gun.visible = true;
+    if (A) {
+      A.R.p.set(0.03, 0.006, 0.086).applyQuaternion(q).add(p); A.R.f.set(-0.1, -0.12, -1).applyQuaternion(q); A.R.n.set(-1, 0, 0.05).applyQuaternion(q); A.R.pose = 'grip';
+      const g = s.cut > 0 ? Math.sin(k * Math.PI) : 0; A.L.p.set(-0.185 + g * 0.02, -0.225 - h * 0.02 - swing * h * 0.035 - sw * 0.12 - work * 0.1, -0.29 - swing * h * 0.075 + g * 0.05); A.L.f.set(0.42, 0.42, -0.85); A.L.n.set(0.75, -0.45, 0.2); A.L.pose = 'hold'; A.update(0);
+    }
   }
 
   // Grenades and the device. st.cook: pin pulled and held back; st.plant: planting progress 0 → 1

@@ -1,6 +1,6 @@
 {
   "name": "breachpoint",
-  "version": "1.6.0",
+  "version": "1.7.0",
   "description": "Browser tactical FPS — CS x R6 inspired",
   "type": "module",
   "main": "server/index.js",

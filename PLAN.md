@@ -220,3 +220,11 @@ WASD move · Mouse aim · LMB fire · RMB aim down sights · R reload · Shift w
 - **Breakwater**, the fourth map, with its own surroundings (`client/js/gfx/port.js`).
 - **Bots rewritten** (`shared/bot.js`): they raise the sights before they shoot, aim at the body, correct their aim while they fire, shoot in bursts and lose track in smoke. `tools/bottest.js` measures it. Elite at 18 m: first shot after about 0.65 s, kill after about 1.4 s, a fifth to a quarter of the kills by headshot (before: 0.6 s for the kill, two thirds by headshot).
 - **Bot tactics:** they hold angles, call out contacts, rotate, retake together, flank, and fall back when outnumbered. Two old faults are gone: defenders spent the live round reinforcing walls, and attackers got stuck hitting half-broken walls.
+
+## v1.7 changes: knife, bots with a plan, bigger maps, better weapons
+
+- **Knife** (slot 3, grenades moved to 4 to 7): faster running, slash and stab, a stab in the back kills. The server checks the higher speed and the reach.
+- **Bigger maps:** Nightfall 104 × 92 m, Dune 108 × 96 m, Highrise 84 × 68 m, Breakwater 108 × 92 m, each with two to four ways into every site. No spawn can see another one, in Breach and in Showdown; `tools/rulestest.js` checks this for every pair.
+- **Bots with a plan** (`shared/tactics.js`): the map is studied once, in small pieces during the first seconds: corners, ways in, places to hold. Attackers rush, spread out, split or fake; defenders share out angles, listen, rotate and retake together. Bots lean, throw grenades that were tried out in the simulation first, turn away from flashbangs, trade kills and run from a device that cannot be stopped. How much of this they do depends on the level.
+- **Weapons:** rounded bodies (`client/js/gfx/bodies.js`) instead of boxes, soft edges, wear on the edges, and shading in the joints that is calculated once per weapon.
+- **Knife, maps and plans need no downloads** beyond the light files of the maps.

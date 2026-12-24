@@ -1,8 +1,9 @@
 // Bot AI: perception (sight + hearing), aim with human-like error/reaction, objective play, wall breaking.
-import { BOT_LEVELS, WEAPONS, PHASE, NADES, NADE_IDS } from './constants.js';
-import { PRICES, CARRY } from './economy.js';
+import { BOT_LEVELS, WEAPONS, PHASE, NADES, NADE_IDS, KNIFE, TIMING } from './constants.js';
+import { PRICES, CARRY, KIT_TIME } from './economy.js';
 import { eyePos } from './movement.js';
 import { wrapAngle, rightVec } from './physics.js';
+import { intel, plan, lineup } from './tactics.js';
 
 const rand = Math.random;
 const gauss = () => (rand() + rand() + rand() - 1.5) * 1.4;
@@ -59,22 +60,24 @@ export class BotBrain {
       }
     }
     if (sim.phase !== PHASE.ACTION) { this.scan(now); return; }
-    if (this.alert && now - this.alert.t < 4) {
-      if (this.goto(this.alert.x, this.alert.z, true)) this.alert = null;
-      return;
-    }
+    if (this.peek && now < this.peek.until && this.doPeek(now)) return;
+    if (now > (this.coverUntil || 0) && (this.keepAngle(now) || this.help(now, side) || this.noise(now, 'atk'))) return;
     if (!this.huntPt || now > this.huntUntil) {
       const enemy = side === 'atk' ? 'def' : 'atk';
       const own = sim.map.spawns[side][0], far = sim.map.spawns[enemy][0];
       // hold-role bots take a middle position first, pushers go deep
-      const k = this.role === 'hold' && now - (sim.phaseEnd - sim.opts.roundTime) < 20 ? 0.35 + rand() * 0.2 : 0.55 + rand() * 0.45;
-      const x = own[0] + (far[0] - own[0]) * k + (rand() - 0.5) * 14;
-      const z = own[1] + (far[1] - own[1]) * k + (rand() - 0.5) * 14;
-      this.huntPt = sim.nav.nearestFree(x, z, 16) || [far[0], far[1]];
-      this.huntUntil = now + 10 + rand() * 8;
+      const gone = now - (sim.phaseEnd - sim.opts.roundTime), late = gone > 32 + (this.role === 'hold' ? 14 : 0), k = late ? 0.7 + rand() * 0.35 : this.role === 'hold' && gone < 20 ? 0.35 + rand() * 0.2 : 0.55 + rand() * 0.45;
+      let x = own[0] + (far[0] - own[0]) * k + (rand() - 0.5) * 14, z = own[1] + (far[1] - own[1]) * k + (rand() - 0.5) * 14;
+      if (late) { const L = [...sim.players.values()].filter((q) => q.alive && q.team !== p.team), q = L[rand() * L.length | 0], w = Math.max(8, 30 - gone * 0.25); if (q) { x = q.x + (rand() - 0.5) * w * 2; z = q.z + (rand() - 0.5) * w * 2; } }      // a rough idea of where they are, as a person gets it from what is quiet and what is not
+      this.huntPt = sim.nav.nearestFree(x, z, 16) || [far[0], far[1]]; this.huntUntil = now + 10 + rand() * 8; this.spot = null;
+      // a corner on the way to them that can be looked round: that is where to wait for somebody
+      if (!sim.training && sim.pathStep !== sim.tick && rand() < (late ? 0.25 : 0.2 + this.L.peek * 0.7)) {
+        sim.pathStep = sim.tick; const P = sim.nav.findPath(p.x, p.z, far[0], far[1]), n = P ? P.length : 0; let i = Math.max(6, Math.floor(n * (this.role === 'hold' ? 0.1 + rand() * 0.25 : 0.25 + rand() * 0.35)));
+        for (const e = Math.min(n - 8, i + 70); i < e; i++) { const q = this.leanAt(P[i][0], 1.5, P[i][1], P, i + 2); if (q) { this.huntPt = P[i]; this.huntUntil += late ? 0 : 8; this.holdYaw = q.yaw; this.spot = { x: P[i][0], z: P[i][1], lean: q.side, yaw: q.yaw }; break; } }
+      }
     }
-    if (this.goto(this.huntPt[0], this.huntPt[1], true)) {
-      this.hold(now);
+    if (this.advance(this.huntPt[0], this.huntPt[1], now < (this.coverUntil || 0) ? 0 : this.role === 'hold' ? 2 : 1)) {
+      if (this.spot) this.hold(now); else if (!this.lookAround(now, 3.2)) this.scan(now); I.ads = this.level !== 'easy'; I.crouch = this.quiet;
       if (now > this.huntUntil - 6) this.huntPt = null;
     }
   }
@@ -101,51 +104,64 @@ export class BotBrain {
     this.goTime = now;
     this.wanderNext = 0; this.wanderPt = null;
     this.guardPt = null; this.smash = null; this.via = null; this.fall = null; this.fallUntil = 0; this.fallNext = now + 1; this.crowd = 0; this.blindUntil = 0; this.nadeAt = now + 6 + rand() * 14; this.watchYaw = null;
+    this.peek = null; this.peeked = []; this.cornerAt = 0; this.lookAt = null; this.lookNext = 0; this.cleared = new Map(); this.fast = false; this.spot = null; this.patience = 1 + rand() * 2; this.listenNext = now; this.out = true; this.outNext = 0; this.turnOff = new Map(); this.guard = null; this.goal = null; this.plantAt = null; this.swayTo = null; this.triedThief = false; this.movedFor = false; this.asked = false;
   }
 
-  // Is this a moment for a grenade? Smoke covers the way onto the site or the work at the device; the others go to where somebody was seen or heard.
+  // Is this a moment for a grenade? What the attack throws before it goes in is planned (tactics.js); this is for everything else: somebody seen or heard
+  // behind a corner, a way in that has to be closed, smoke for the work at the device.
   tryNade(now) {
-    const sim = this.sim, p = this.p, B = p.bag;
-    if (now < this.nadeAt || this.level === 'easy' || p.act || this.nade || this.visible || sim.phase !== PHASE.ACTION || !(B.frag || B.flash || B.smoke || B.fire)) return;
-    this.nadeAt = now + 0.6; const side = sim.sideOf(p), dev = sim.device?.state === 'planted' ? sim.device : null;
-    if (B.smoke && !sim.arena && !sim.training && rand() < 0.35) {
-      const c = dev ? (side === 'def' ? [dev.x, dev.z] : null) : side === 'atk' && this.site ? sim.siteCenter(this.site) : null, d = c ? Math.hypot(c[0] - p.x, c[1] - p.z) : 0;
-      if (c && d > 8 && d < 18 && !sim.zones.some((z) => !z.kind && Math.hypot(z.x - c[0], z.z - c[1]) < 6) && !sim.nades.some((n) => n.type === 'smoke' && n.team === p.team)) { this.aimNade('smoke', c[0] + (rand() - 0.5) * 3, c[1] + (rand() - 0.5) * 3, now); return; }
+    const sim = this.sim, p = this.p, B = p.bag, U = this.L.util;
+    if (now < this.nadeAt || !U || sim.training || p.act || this.nade || this.visible || this.peek || sim.phase !== PHASE.ACTION || !(B.frag || B.flash || B.smoke || B.fire)) return;
+    this.nadeAt = now + 0.6; const side = sim.sideOf(p), dev = sim.device?.state === 'planted' ? sim.device : null, near = (x, z, r) => { for (const q of sim.players.values()) if (q.alive && q !== p && q.team === p.team && Math.hypot(q.x - x, q.z - z) < r) return true; return false; };
+    if (!sim.arena && !sim.training && side === 'def') {
+      const d = dev ? Math.hypot(dev.x - p.x, dev.z - p.z) : 0;
+      if (dev && B.smoke && d > 7 && d < 20 && rand() < U * 0.5 && !sim.zones.some((z) => !z.kind && Math.hypot(z.x - dev.x, z.z - dev.z) < 6) && !sim.nades.some((n) => n.type === 'smoke' && n.team === p.team)) { this.aimNade('smoke', dev.x, dev.z, now); return; }
+      if (dev && B.flash && d > 8 && d < 22 && this.goInAt && this.goInAt - now < 2.6 && rand() < U * 0.6) { this.aimNade('flash', dev.x, dev.z, now); return; }
+      // they are coming in here: close the way with fire or smoke
+      const c = sim._contact, D = plan(sim, 'def', this.L); if (!dev && c && c.site === this.site && now - c.t < 2.5 && now > (D.threw || 0) && (B.fire || B.smoke) && intel(sim).ready) {
+        const w = intel(sim)[this.site].ways.slice().sort((a, b) => Math.hypot(a.entry[0] - c.x, a.entry[1] - c.z) - Math.hypot(b.entry[0] - c.x, b.entry[1] - c.z))[0], e = w && w.entry, l = e ? Math.hypot(e[0] - p.x, e[1] - p.z) : 0;
+        if (e && l > 6 && l < 25 && Math.hypot(e[0] - c.x, e[1] - c.z) < 14 && rand() < U * 0.7 && !near(...e, 5)) { D.threw = now + 4; this.aimNade(B.fire ? 'fire' : 'smoke', e[0], e[1], now); return; }
+      }
     }
     const at = this.lastSeen && now - this.lastSeen.t < 4 ? this.lastSeen : this.alert && now - this.alert.t < 2 ? this.alert : null;
     if (!at) return;
-    const d = Math.hypot(at.x - p.x, at.z - p.z); if (d < 9 || d > 26) return;
-    this.nadeAt = now + 5 + rand() * 10;
-    const list = ['frag', 'flash', 'fire'].filter((k) => B[k] && (k !== 'fire' || d < 20)); if (!list.length || rand() > 0.7) return;
-    const type = list[Math.floor(rand() * list.length)], near = type === 'fire' ? 4.5 : 8;
-    for (const q of sim.players.values()) if (q.alive && q.team === p.team && Math.hypot(q.x - at.x, q.z - at.z) < near) return;
+    const d = Math.hypot(at.x - p.x, at.z - p.z); if (d < 9 || d > 28) return;
+    this.nadeAt = now + (4 + rand() * 9) / (0.4 + U); if (rand() > 0.25 + U * 0.6) return;
+    const list = ['frag', 'flash', 'fire'].filter((k) => B[k]); if (!list.length) return;
+    const type = list[Math.floor(rand() * list.length)]; if (near(at.x, at.z, type === 'fire' ? 4.5 : 8)) return;
     this.aimNade(type, at.x, at.z, now);
   }
 
-  // Solves the ballistic arc; gives up if a wall is in the way.
-  aimNade(type, x, z, now) {
-    const sim = this.sim, p = this.p, dx = x - p.x, dz = z - p.z, d = Math.hypot(dx, dz);
-    const v = NADES.throwSpeed, k = 12 * d / (v * v);
-    const a = k < 1 ? 0.5 * Math.asin(k) : 0.7;
-    const l = Math.cos(a) / d, f = [dx * l, Math.sin(a), dz * l], eye = eyePos(sim.world, p);
-    const h = sim.world.raycast(eye[0], eye[1], eye[2], f[0], f[1], f[2], 5);
-    if (h) return;
-    this.nade = { type, f, v: v * 0.92, yaw: yawTo(dx, dz), pitch: a, until: now + 3, hold: 0.35 + rand() * 0.5, cooking: false };
+  // Works out a throw that really gets there. popAt: when a flash should go off. false: there is no way to throw it there from here. null: ask again
+  aimNade(type, x, z, now, popAt = 0) {
+    const sim = this.sim, p = this.p; if (sim.lineTick === sim.tick) return null; sim.lineTick = sim.tick;
+    const a = lineup(sim, p, type, x, z, type === 'smoke' ? 3 : 2.4); if (!a) return false;
+    const fuse = NADES[type].fuse, late = fuse - a.t, hold = type === 'flash' ? Math.max(0.25, Math.min(1.6, late - 0.1)) : type === 'frag' ? Math.max(0.35, Math.min(this.L.util > 0.8 ? 1.9 : 0.8, late - 0.4)) : 0.3 + rand() * 0.2;
+    this.nade = { type, f: a.f, v: a.v, yaw: a.yaw, pitch: a.pitch, from: popAt ? popAt - fuse : 0, until: Math.max(now, popAt - fuse) + 3.5, hold, cooking: false }; this.peek = null; return true;
   }
 
   // Take it in hand, pull the pin, throw, and go back to the gun.
   useNade(now) {
     const p = this.p, I = p.input, n = this.nade, slot = 2 + NADE_IDS.indexOf(n.type);
     if ((!p.cook && this.visible) || now > n.until) { this.nade = null; if (!p.cook) I.slot = p.lastGun; else I.throwSeq++; return false; }
-    I.slot = slot; this.aimYaw = n.yaw; this.aimPitch = n.pitch * 0.6;
-    if (p.slot !== slot || now < p.switchEnd) return true;
+    I.slot = slot; this.aimYaw = n.yaw; this.aimPitch = Math.min(0.9, n.pitch * 0.7);
+    if (p.slot !== slot || now < p.switchEnd || now < n.from) return true;
     if (!n.cooking) { n.cooking = true; I.cookSeq++; return true; }
     if (!p.cook) { this.nade = null; I.slot = p.lastGun; return false; }
-    if (now - p.cook >= n.hold) {
+    if (now - p.cook >= n.hold && (Math.abs(wrapAngle(p.yaw - n.yaw)) < 0.2 || now - p.cook > n.hold + 0.5)) {
       p.nadeAim = { f: n.f, v: n.v }; I.throwSeq++; this.nade = null; I.slot = p.lastGun;
-      if (n.type === 'frag') { this.retreatUntil = now + 0.8; this.retreatYaw = n.yaw + Math.PI; }
     }
     return true;
+  }
+
+  // A flash in the air: look away from our own, and from theirs if there is time to notice it.
+  shield(now) {
+    const sim = this.sim, p = this.p; for (const n of sim.nades) {
+      if (n.type !== 'flash') continue; const left = n.at - now, d = Math.hypot(n.x - p.x, n.z - p.z), mine = n.team === p.team; if (left > (mine ? 0.9 : 0.55) || d > 17) continue;
+      if (!this.turnOff.has(n.id)) this.turnOff.set(n.id, rand() < (mine ? 0.35 + this.L.team * 0.6 : this.L.util * 0.5)); if (!this.turnOff.get(n.id)) continue;
+      const e = eyePos(sim.world, p); if (d > 1 && !sim.world.los(e[0], e[1], e[2], n.x, n.y + 0.1, n.z)) continue; this.aimYaw = yawTo(p.x - n.x, p.z - n.z); this.aimPitch = -0.3; return true;
+    }
+    return false;
   }
 
   onRoundStart() {
@@ -167,54 +183,25 @@ export class BotBrain {
       return;
     }
     if (side === 'def') {
-      if (sim._defPlanRound !== sim.round) {
-        sim._defPlanRound = sim.round;
-        sim._defMain = rand() < 0.62 ? sim.attackSite : sim.attackSite === 'A' ? 'B' : 'A';      // a good guess, no more
-        sim._claims = new Set(); sim._routes = {}; sim._contact = null;
-      }
-      const other = sim._defMain === 'A' ? 'B' : 'A';
-      let site = idx % 2 === 0 ? sim._defMain : other;
+      const D = plan(sim, 'def', this.L); if (sim._defPlanRound !== sim.round) { sim._defPlanRound = sim.round; sim._claims = new Set(); sim._contact = null; }
+      let site = idx % 2 === 0 ? D.main : D.main === 'A' ? 'B' : 'A'; if (mates.length === 1) site = D.main;
       if (mates.length >= 4 && idx === 3) this.role = 'roam';
-      if (mates.length === 1) site = sim._defMain;
-      this.site = site; this.rotates = rand() < 0.75; this.rotateAt = 0; this.moveAt = 0;
-      this.takeSpot(); this.reinforceAt = rand() < 0.3 ? this.wakeAt + 1 : this.wakeAt + 14 + rand() * 30;
+      this.site = site; this.rotates = rand() < 0.6 + this.L.team * 0.35; this.runner = idx >= 2 && idx <= 3; this.rotateAt = 0; this.moveAt = 0; this.forwardUntil = 0;
+      this.takeSpot(); this.reinforceAt = rand() < 0.3 ? this.wakeAt + 12 : this.wakeAt + 18 + rand() * 30;
+      this.goTime = this.wakeAt;
     } else {
-      this.goTime = (sim.phase === PHASE.PREP ? sim.phaseEnd : sim.time) + 0.1 + idx * 0.3 + rand() * 1.1;
-      this.site = sim.attackSite;
-      this.goal = null;
-      // the attack: now and then everybody runs straight in, mostly two or three of five come from another side a little later
-      if (sim._atkPlanRound !== sim.round) { sim._atkPlanRound = sim.round; sim._atkRush = rand() < 0.25; sim._atkVia = rand() < 0.5 ? null : this.wayPoint(); }
-      this.via = sim._atkRush ? null : idx >= Math.ceil(mates.length * 0.55) ? this.wayPoint() : sim._atkVia; this.viaUntil = this.goTime + 16;
+      this.goTime = (sim.phase === PHASE.PREP ? sim.phaseEnd : sim.time) + 0.1 + idx * 0.2 + rand() * 0.8;
+      this.site = sim.attackSite; plan(sim, 'atk', this.L);
     }
   }
 
-  // somewhere between the attackers' start and the site, anywhere across the map
-  wayPoint() {
-    const sim = this.sim, [x0, , x1] = sim.map.bounds, a = sim.map.spawns.atk[0], cz = sim.siteCenter(sim.attackSite)[1];
-    for (let i = 0; i < 12; i++) { const x = x0 + (0.08 + rand() * 0.84) * (x1 - x0), z = a[1] + (cz - a[1]) * (0.3 + rand() * 0.6); if (sim.nav.isFree(x, z)) return [x, z]; }
-    return null;
-  }
-
-  // The ways into a site, worked out once per round: from where the attackers start, and from a random place on their half.
-  routes(site) {
-    const sim = this.sim, all = sim._routes ||= {}; if (all[site]) return all[site];
-    const [cx, cz] = sim.siteCenter(site), a = sim.map.spawns.atk[0], [x0, , x1] = sim.map.bounds, L = [[a[0], a[1]]];
-    for (let i = 0; i < 12 && L.length < 3; i++) { const x = x0 + rand() * (x1 - x0), z = a[1] + (cz - a[1]) * (0.2 + rand() * 0.5); if (sim.nav.isFree(x, z)) L.push([x, z]); }
-    return all[site] = L.map(([x, z]) => sim.nav.findPath(x, z, cx, cz)).filter((r) => r && r.length > 8);
-  }
-
-  // A place to defend from: on the site or just beside it, with a view of the point where somebody walking in first shows up, best with something to hide the legs.
+  // A place to defend from. Until the map study is finished (first round only): anywhere on the site, facing the attackers.
   takeSpot() {
-    const sim = this.sim, R = this.routes(this.site), s = sim.map.sites[this.site], atk = sim.map.spawns.atk[0]; let bs = -1; this.anchor = null;
-    for (let i = 0; i < 12 && R.length; i++) {
-      const m = i % 3 ? 0 : 4, x = s.min[0] - m + rand() * (s.max[0] - s.min[0] + 2 * m), z = s.min[1] - m + rand() * (s.max[1] - s.min[1] + 2 * m), route = R[(i * 7 + (rand() * 3 | 0)) % R.length]; if (!sim.nav.isFree(x, z)) continue;
-      for (let k = 0; k < route.length; k += 3) {
-        const [a, b] = route[k], d = Math.hypot(a - x, b - z); if (d > 26) continue; if (d < 4) break;
-        if (!sim.world.los(x, 1.5, z, a, 1.4, b)) continue;
-        const v = Math.min(d, 13) + (sim.world.los(x, 0.6, z, a, 1.4, b) ? 0 : 6) + rand() * 5; if (v > bs) { bs = v; this.anchor = [x, z]; this.holdYaw = yawTo(a - x, b - z); } break;
-      }
-    }
-    if (!this.anchor) { const [cx, cz] = sim.siteCenter(this.site); this.anchor = this.randomPointIn(this.site); this.holdYaw = yawTo(atk[0] - cx, atk[1] - cz); }
+    const sim = this.sim, p = this.p, D = plan(sim, 'def', this.L), atk = sim.map.spawns.atk[0]; let h = null;
+    if (this.role === 'roam' && this.L.team > 0.5 && !this.forwardUntil) { h = D.forward(p, this.site); this.forwardUntil = Math.max(sim.time, this.wakeAt) + 22 + rand() * 26; }
+    h ||= D.spot(p, this.site); this.spot = h; this.peek = null;
+    if (h) { this.anchor = [h.x, h.z]; this.holdYaw = h.yaw; return; }
+    const [cx, cz] = sim.siteCenter(this.site); this.anchor = this.randomPointIn(this.site); this.holdYaw = yawTo(atk[0] - cx, atk[1] - cz);
   }
 
   // The nearest free spot that the given place cannot see.
@@ -277,7 +264,7 @@ export class BotBrain {
   update(dt) {
     const sim = this.sim, p = this.p, I = p.input, now = sim.time;
     I.mx = 0; I.mz = 0; I.fire = false; I.interact = false; I.jump = false; I.reload = false;
-    I.walk = false; I.ads = false; I.crouch = false; I.lean = 0;
+    I.walk = false; I.ads = false; I.crouch = false; I.lean = 0; this.fast = false;
     if (sim.phase === PHASE.WARMUP || sim.phase === PHASE.MATCH_END) return;
     // preparation phase: hold position and look around — no moving, no shooting until the round is live
     if (sim.phase === PHASE.PREP) {
@@ -306,6 +293,8 @@ export class BotBrain {
       if (this.lastSeen && now - this.lastSeen.t < 1.2 && this.tempo < 1) I.fire = Math.sin(now * 11) > 0.4;
     } else if (this.nade && this.useNade(now)) { /* both hands are busy */ } else if (tgt && tgt.alive && this.visible) this.combat(dt, tgt);
     else { this.tryNade(now); this.objective(dt); }
+    if (sim.nades.length && !this.nade && this.level !== 'easy') this.shield(now);
+    this.hands(now);
 
     // ammo management
     const ws = p.weapons[p.slot];
@@ -324,6 +313,13 @@ export class BotBrain {
     // breaking through: look at the board in the way, swing once the gun points there
     const k = this.smash; if (k && now < k.until && !this.visible && !I.fire && !this.nade) { this.aimYaw = k.yaw; this.aimPitch = k.pitch; if (!k.done && Math.abs(wrapAngle(p.yaw - k.yaw)) < 0.2 && Math.abs(p.pitch - k.pitch) < 0.16) { k.done = true; I.meleeSeq++; } }
     this.turn(dt);
+  }
+
+  // The knife comes out for the long run at the start, the gun is back in the hands well before anybody can be there.
+  hands(now) {
+    const p = this.p, I = p.input, g = p.weapons[0], gun = g && (g.mag || g.reserve) ? 0 : 1; if (this.nade || p.cook) return;
+    const ok = this.fast && !this.visible && this.level !== 'easy' && (!g || g.mag > WEAPONS[g.id].mag * 0.6) && now - this.lastSeenT > 6 && !(this.alert && now - this.alert.t < 5);
+    if (ok) I.slot = KNIFE; else if (p.slot === KNIFE || I.slot === KNIFE) { I.slot = gun; if (this.visible && this.near < 1.7 && now >= this.nextTap) { I.slot = KNIFE; I.meleeSeq++; this.nextTap = now + 0.55; } }
   }
 
   // Out of burning ground by the shortest way, and never into it.
@@ -407,8 +403,8 @@ export class BotBrain {
       } else if (now - this.lastSeenT > 0.3) this.reactAt = Math.max(this.reactAt, now + this.L.react * (0.4 + rand() * 0.4));      // back in view: expected, but not to the split second
       this.visible = true; this.near = bd; this.hurtFrom = null;
       this.lastSeen = { x: best.x, z: best.z, t: now };
-      this.lastSeenT = now;
-      if (sim.sideOf(p) === 'def' && !sim.arena && !sim.training) { const [A, B] = [sim.siteCenter('A'), sim.siteCenter('B')]; sim._contact = { x: best.x, z: best.z, t: now, site: Math.hypot(best.x - A[0], best.z - A[1]) < Math.hypot(best.x - B[0], best.z - B[1]) ? 'A' : 'B' }; }      // "contact!"
+      this.lastSeenT = now; this.patience = 1 + rand() * 2.4; (sim._seen ||= [null, null])[p.team] = { x: best.x, z: best.z, t: now, by: p.id };
+      if (sim.sideOf(p) === 'def' && !sim.arena && !sim.training) { const [A, B] = [sim.siteCenter('A'), sim.siteCenter('B')]; const was = sim._contact && now - sim._contact.t < 6 ? sim._contact.ids : new Set(); was.add(best.id); sim._contact = { x: best.x, z: best.z, t: now, ids: was, site: Math.hypot(best.x - A[0], best.z - A[1]) < Math.hypot(best.x - B[0], best.z - B[1]) ? 'A' : 'B' }; }      // "contact!"
     } else {
       this.visible = false;
       if (this.target && now - this.lastSeenT > 1.5) this.target = null;
@@ -458,7 +454,7 @@ export class BotBrain {
       if ((alone || p.hp < 35) && rand() < 0.25 + L.strafe * 0.6) { this.fall = this.coverFrom([q.x, q.z]); this.fallUntil = now + 3 + rand() * 3; this.fallNext = now + 9; }
     }
     if (this.fall && now < this.fallUntil) { const y = this.aimYaw, q2 = this.aimPitch; this.goto(this.fall[0], this.fall[1]); this.aimYaw = y; this.aimPitch = q2; if (dist < 9 && Math.abs(wrapAngle(p.yaw - dYaw)) < 0.12 && ws && ws.mag > 0) { if (def.auto) I.fire = true; else if (now >= this.nextTap) { I.fireSeq++; this.nextTap = now + 0.3; } } return; }
-    const firing = now < this.burstEnd;
+    const firing = now < this.burstEnd, P = this.peek; if (P && (dist < 4 || Math.hypot(P.x - p.x, P.z - p.z) > 1)) this.peek = null;
     if (dist > 7) this.wantAds = true; else if (dist < 2.5) this.wantAds = false;
     I.ads = this.wantAds && !p.reloadEnd;
     const up = !I.ads || p.ads >= (firing ? 0.5 : 0.92);      // nobody pulls the trigger while the sights are still on the way up
@@ -471,6 +467,7 @@ export class BotBrain {
           const len = dist < 6 ? 0.7 : L.burst * (0.5 + rand() * 0.7) * (dist > 25 ? 0.6 : dist < 12 ? 1.3 : 1);
           this.burstEnd = now + len;
           this.burstPauseEnd = this.burstEnd + 0.14 + rand() * 0.28 * Math.min(2, dist / 15);
+          if (this.peek && rand() < L.peek * 0.7) { P.hideAt = this.burstEnd; P.hideFor = 0.35 + rand() * 0.6; }
           I.fire = true;
         }
       } else if (now >= this.nextTap) {
@@ -478,6 +475,7 @@ export class BotBrain {
         this.nextTap = now + Math.max(60 / def.rpm, (0.12 + (1 - L.burst) * 0.35) * (0.7 + rand() * 0.6));
       }
     }
+    if (this.peek) { P.until = now + 1.6; this.lean(P, now); I.crouch = this.crouchCombat; this.moving = false; return; }      // out for a burst, back behind the wall
     // movement during fights
     if (now >= this.strafeNext) {
       this.strafeNext = now + 0.35 + rand() * 0.6;
@@ -511,118 +509,170 @@ export class BotBrain {
       return;
     }
 
-    if (phase === PHASE.ROUND_END) { this.scan(now); return; }
+    if (phase === PHASE.ROUND_END) { const d = sim.device; if (d?.state === 'planted' && Math.hypot(d.x - p.x, d.z - p.z) < 24) { this.fast = true; this.flee(now, d); } else this.scan(now); return; }      // won, but it still ticks: run
     if (this.fall) { if (now > this.fallUntil) this.fall = null; else { const at = this.goto(this.fall[0], this.fall[1]), l = this.lastSeen; if (l) { this.aimYaw = yawTo(l.x - p.x, l.z - p.z); this.aimPitch = 0; } if (at) { I.ads = true; I.crouch = this.tempo > 1; } return; } }
+    if (phase === PHASE.PREP) { this.scan(now, true); return; }
 
-    if (phase === PHASE.PREP) {
-      if (side === 'atk') { this.scan(now, true); return; }
-      if (this.anchor && this.goto(this.anchor[0], this.anchor[1])) this.hold(now);
-      return;
-    }
+    const dev = sim.device && sim.device.state === 'planted' ? sim.device : null, A = side === 'atk' ? plan(sim, 'atk', this.L) : null, going = A && !dev && (A.kind === 'rush' || (A.goAt && now >= A.goAt - 0.2));
+    if (A) A.update(now);
+    if (this.peek && now < this.peek.until && !(dev && side === 'def') && this.doPeek(now)) return;      // half way through looking round a corner
+    if (!going && !dev && this.keepAngle(now)) return;
+    if (!dev && !going && this.noise(now, side)) return;
+    if (!(dev && side === 'def') && this.help(now, side)) return;
+    if (side === 'atk') { if (now < this.goTime) this.scan(now, true); else if (dev) this.afterPlant(now, dev); else this.attack(now, A); return; }
+    if (dev) { this.retake(now, dev); return; }
 
-    // ACTION phase
-    const dev = sim.device && sim.device.state === 'planted' ? sim.device : null;
-    // react to alerts (heard shots / took damage)
-    if (this.alert && now - this.alert.t < 4 && !dev) {
-      const ad = Math.hypot(this.alert.x - p.x, this.alert.z - p.z);
-      const aggressive = side === 'atk' || this.role === 'roam' || ad < 10;
-      if (aggressive && ad > 2 && (this.level === 'hard' || this.level === 'elite' || ad < 14)) {
-        if (this.goto(this.alert.x, this.alert.z, true)) this.alert = null;
-        if (ad < 18) { this.aimYaw = yawTo(this.alert ? this.alert.x - p.x : 0, this.alert ? this.alert.z - p.z : -1); }
-        return;
-      }
-      this.aimYaw = yawTo(this.alert.x - p.x, this.alert.z - p.z);
-      this.aimPitch = 0;
-      if (side === 'def' && this.anchor && Math.hypot(this.anchor[0] - p.x, this.anchor[1] - p.z) < 2) { I.crouch = rand() < 0.5; return; }
-    }
-
-    if (side === 'atk') {
-      if (now < this.goTime) { this.scan(now, true); return; }
-      if (!dev) {
-        const inSite = sim.siteAt(p.x, p.z) === this.site;
-        if (this.via && !inSite && now < this.viaUntil && !(sim.phaseEnd - now < 40)) { if (this.goto(this.via[0], this.via[1])) this.via = null; return; }
-        if (inSite) {
-          // plant if nobody else on team is already planting
-          const busy = sim.who((q) => q !== p && q.alive && q.team === p.team && q.act?.type === 'plant');
-          if (!busy) {
-            I.interact = true;
-            I.crouch = true;
-            this.scan(now);
-            return;
-          }
-          this.scan(now);
-          return;
-        }
-        if (!this.goal || this.goalSite !== this.site) { this.goal = this.randomPointIn(this.site); this.goalSite = this.site; }
-        if (this.goto(this.goal[0], this.goal[1])) this.goal = null;
-        return;
-      }
-      // somebody is working on the device: everyone in earshot turns on them
-      const thief = sim.who((q) => q.alive && q.team !== p.team && q.act?.type === 'defuse');
-      if (thief && Math.hypot(thief.x - p.x, thief.z - p.z) < 30) {
-        if (!this.thiefAt) this.thiefAt = now + this.L.react + 0.3 + rand() * 0.8;
-        if (now > this.thiefAt) {
-          const dx = thief.x - p.x, dz = thief.z - p.z, eye = eyePos(sim.world, p);
-          if (sim.sight(eye[0], eye[1], eye[2], thief.x, thief.y + thief.height * 0.7, thief.z)) this.scan(now, true); else this.goto(dev.x, dev.z, true);
-          this.aimYaw = yawTo(dx, dz); this.aimPitch = Math.atan2(thief.y + 0.9 - eye[1], Math.hypot(dx, dz));
-          return;
-        }
-      } else this.thiefAt = 0;
-      // guard planted device
-      if (!this.guardPt || Math.hypot(this.guardPt[0] - dev.x, this.guardPt[1] - dev.z) > 11) {
-        const a = rand() * Math.PI * 2, r = 4 + rand() * 6;
-        this.guardPt = sim.nav.nearestFree(dev.x + Math.cos(a) * r, dev.z + Math.sin(a) * r) || [dev.x, dev.z];
-      }
-      if (this.goto(this.guardPt[0], this.guardPt[1])) {
-        // watch the device itself most of the time, glance outwards now and then
-        if (now >= this.swayNext) {
-          this.swayNext = now + 1.2 + rand() * 1.6;
-          const dd = Math.hypot(dev.x - p.x, dev.z - p.z);
-          this.aimYaw = rand() < 0.7 ? yawTo(dev.x - p.x, dev.z - p.z) + (rand() - 0.5) * 0.5 : yawTo(p.x - dev.x, p.z - dev.z) + (rand() - 0.5) * 1.8;
-          this.aimPitch = dd < 5 ? -0.12 : 0;
-          this.holdCrouch = rand() < 0.5; this.holdAds = this.level !== 'easy' && rand() < 0.6;
-        }
-        I.crouch = !!this.holdCrouch; I.ads = !!this.holdAds;
-      }
-      return;
-    }
-
-    // defender
-    if (dev) {
-      const d = Math.hypot(dev.x - p.x, dev.z - p.z);
-      // one defuses, the others cover
-      const busy = sim.who((q) => q !== p && q.alive && q.team === p.team && q.act?.type === 'defuse');
-      if (busy && d < 6) { this.scan(now); return; }
-      // the team goes in together: whoever is early waits a little way off, watching the place
-      if (this.gather !== dev.explodeAt) { this.gather = dev.explodeAt; this.goInAt = now + 5 + rand() * 1.5; }
-      if (now < this.goInAt && d > 9 && d < 17) { const wait = [...sim.players.values()].some((q) => q !== p && q.alive && q.team === p.team && Math.hypot(q.x - dev.x, q.z - dev.z) > 19); if (wait) { this.scan(now, true); this.aimYaw = yawTo(dev.x - p.x, dev.z - p.z) + (this.glance || 0) * 0.6; I.crouch = this.tempo > 1; return; } }
-      if (d < 1.3) { I.interact = true; I.crouch = true; this.aimPitch = -0.6; return; }
-      this.goto(dev.x, dev.z, true);
-      return;
-    }
-    // a mate has met them at the other site: most go over and help
-    const c = sim._contact;
-    if (c && this.rotates && c.site !== this.site && now - c.t < 6 && now - c.t >= 0) {
+    // a mate has met them at the other site: most go over and help. Good players wait until it is more than one man
+    // grenades of the other side bursting on a site mean that they are coming there, everybody hears that
+    if (this.L.team > 0.5) for (const n of sim.nades) if (n.team !== p.team && n.at - now < 1) for (const k of ['A', 'B']) { const [x, z] = sim.siteCenter(k); if (Math.hypot(n.x - x, n.z - z) < 13 && !(sim._contact && sim._contact.site !== k && now - sim._contact.t < 3)) { const ids = sim._contact && sim._contact.site === k && now - sim._contact.t < 9 ? sim._contact.ids : new Set(); ids.add('n' + n.id); sim._contact = { x: n.x, z: n.z, t: now, ids, site: k }; } }
+    const c = sim._contact, sure = c && (c.ids.size > 1 || this.L.team < 0.8 || this.runner);
+    if (c && this.rotates && sure && c.site !== this.site && now - c.t < 6 && now - c.t >= 0) {
       if (!this.rotateAt) this.rotateAt = now + 0.7 + rand() * 1.8;
       if (now > this.rotateAt) { this.site = c.site; this.rotateAt = 0; this.role = 'anchor'; this.task = null; this.moveAt = 0; this.takeSpot(); }
     } else if (!c || now - c.t > 6) this.rotateAt = 0;
+    // the man in front falls back to the site when they come, or when nothing has come for a while
+    if (this.role === 'roam' && this.L.team > 0.5 && (now > this.forwardUntil || (c && now - c.t < 3 && now - this.lastSeenT > 1.5))) { this.role = 'anchor'; this.moveAt = 0; this.takeSpot(); }
     // walls are reinforced when it is quiet; taking up a position comes first
     const calm = !this.alert && !(c && now - c.t < 10); if (!this.task && calm && p.reinforceLeft > 0 && now > this.reinforceAt && now < this.reinforceAt + 5) { this.reinforceAt = now + 25 + rand() * 30; this.pickReinforce(); this.taskEnd = now + 9; }
     if (this.task && (!calm || now > this.taskEnd)) this.task = null;
     if (this.task) { this.doReinforce(now); return; }
-    if (this.role === 'roam') {
+    if (this.role === 'roam' && !this.spot) {
       if (!this.wanderPt || now > this.wanderNext) {
-        const [x0, z0, x1, z1] = sim.map.bounds;
-        for (let i = 0; i < 10; i++) {
-          const x = x0 + rand() * (x1 - x0), z = z0 + rand() * (z1 - z0);
-          if (sim.nav.isFree(x, z)) { this.wanderPt = [x, z]; break; }
-        }
+        const [x0, z0, x1, z1] = sim.map.bounds, s = sim.siteCenter(this.site);
+        for (let i = 0; i < 10; i++) { const x = s[0] + (rand() - 0.5) * 50, z = s[1] + (rand() - 0.5) * 40; if (x > x0 && x < x1 && z > z0 && z < z1 && sim.nav.isFree(x, z)) { this.wanderPt = [x, z]; break; } }
         this.wanderNext = now + 8 + rand() * 8;
       }
-      if (this.wanderPt && this.goto(this.wanderPt[0], this.wanderPt[1], false, true)) this.hold(now);
+      if (this.wanderPt && this.advance(this.wanderPt[0], this.wanderPt[1], 2)) this.hold(now);
       return;
     }
-    if (this.anchor && this.goto(this.anchor[0], this.anchor[1])) { if (!this.moveAt) this.moveAt = now + 14 + rand() * 22; else if (now > this.moveAt && !(c && now - c.t < 8)) { this.moveAt = 0; this.takeSpot(); } this.hold(now); }      // not in the same corner all round
+    if (!this.anchor || (!this.spot && intel(sim).ready && !this.asked)) { this.asked = true; this.takeSpot(); }
+    if (this.advance(this.anchor[0], this.anchor[1], now - this.goTime < 14 ? 0 : 1, now - this.goTime < 13)) {
+      // hurt or seen here: they know this corner now. And nobody stays in the same one all round
+      if (!this.moveAt) this.moveAt = now + 16 + rand() * 26; if (this.lastSeenT > now - 4 && this.L.team > 0.8 && !this.movedFor && now - this.lastSeenT > 1.5) { this.movedFor = true; if (rand() < 0.6) this.moveAt = now; }
+      if (now > this.moveAt && !(c && now - c.t < 3)) { this.moveAt = 0; this.takeSpot(); }
+      this.hold(now);
+    }
+  }
+
+  // Lost sight of somebody a moment ago: hold the angle on the place where they went, instead of running after them.
+  keepAngle(now) {
+    const p = this.p, I = p.input, l = this.lastSeen; if (!l || now - l.t > this.patience || this.level === 'easy') return false;
+    const d = Math.hypot(l.x - p.x, l.z - p.z); if (d < 3) return false; this.aimYaw = yawTo(l.x - p.x, l.z - p.z) + this.errY * 0.5; this.aimPitch = 0; I.ads = d > 5; I.crouch = this.quiet && d > 10; return true;
+  }
+
+  // Heard something. Stop, turn, listen with the sights up. Only now and then somebody goes to look.
+  noise(now, side) {
+    const p = this.p, I = p.input, al = this.alert; if (!al) return false; if (now - al.t > 4.5) { this.alert = null; return false; }
+    const d = Math.hypot(al.x - p.x, al.z - p.z), stay = side === 'def' && this.role !== 'roam';
+    if (!al.do) {
+      const r = rand(); al.do = this.level === 'easy' ? (!stay && d < 16 ? 'hunt' : 'look') : stay ? 'look' : d < 14 && r < 0.3 ? 'hunt' : now > this.listenNext ? 'wait' : 'look'; al.until = now + 1 + rand() * 1.8; if (al.do === 'wait') this.listenNext = now + 7 + rand() * 6;
+    }
+    if (al.do === 'hunt') { if (d < 2 || this.advance(al.x, al.z, 2)) this.alert = null; return true; }
+    if (al.do === 'wait' && now < al.until) { this.aimYaw = yawTo(al.x - p.x, al.z - p.z) + (this.glance || 0) * 0.3; this.aimPitch = 0; I.ads = d > 6; I.crouch = this.quiet; return true; }
+    if (al.do === 'look' && stay && now < al.until && this.anchor && Math.hypot(this.anchor[0] - p.x, this.anchor[1] - p.z) < 1.5) { this.aimYaw = yawTo(al.x - p.x, al.z - p.z); this.aimPitch = 0; I.ads = d > 7; return true; }
+    return false;
+  }
+
+  // A mate close by is in a fight: get an angle on the same man, so that a death is paid back at once.
+  help(now, side) {
+    const sim = this.sim, p = this.p, s = sim._seen?.[p.team]; if (!s || s.by === p.id || now - s.t > 1.6 || rand() > 0.15 + this.L.team && !this.helping) { this.helping = false; return false; }
+    const m = sim.players.get(s.by), d = Math.hypot(s.x - p.x, s.z - p.z); if (!m || Math.hypot(m.x - p.x, m.z - p.z) > (side === 'atk' ? 15 : 9) || d > 26 || d < 3) return false;
+    if (side === 'def' && this.role !== 'roam' && this.spot && this.site !== sim._contact?.site) return false; this.helping = true;
+    const e = eyePos(sim.world, p); if (sim.sight(e[0], e[1], e[2], s.x, 1.2, s.z)) { this.aimYaw = yawTo(s.x - p.x, s.z - p.z); this.aimPitch = 0; p.input.ads = d > 6; return true; }
+    this.advance(s.x, s.z, 1); return true;
+  }
+
+  // ───────────── attackers before the device is down (the plan is in tactics.js)
+  attack(now, A) {
+    const sim = this.sim, p = this.p, I = p.input, c = A.crew.get(p.id), left = sim.phaseEnd - now; if (this.site !== A.site) { this.site = A.site; this.goal = null; }
+    const inSite = sim.siteAt(p.x, p.z) === A.site, W = c?.way; if (!W || inSite || left < 36 || (A.goAt && now >= A.goAt + (c.rank || 0) * 0.45) || (A.kind === 'rush' && !c.decoy)) { this.enter(now, A, inSite); return; }
+    if (A.goAt) {                                   // the signal is given: throw what is planned, then wait at the corner
+      const j = A.job(p); if (j && !this.nade && !(j.at && now < j.at - 3.3)) { const r = this.aimNade(j.type, j.x, j.z, now, j.at); if (r !== null) A.drop(p); } if (!this.nade) this.atCorner(now, W, c); return;
+    }
+    if (c.decoy) {                                  // make them believe it is the other site, then come round
+      if (!c.noise) { if (this.follow(c, c.route.length - 1, 1, now - this.goTime < 12)) { c.noise = now; const B = p.bag, e = W.deep; c.do = ['smoke', 'flash', 'frag', 'fire'].filter((k) => B[k]).slice(0, 2).map((type) => ({ type, x: e[0], z: e[1] })); } return; }
+      if (c.do?.length && now - c.noise < 9) { if (!this.nade) { const r = this.aimNade(c.do[0].type, c.do[0].x, c.do[0].z, now); if (r !== null) c.do.shift(); } return; }
+      if (now - c.noise < 5) { if (now > this.nextTap && p.weapons[p.slot]?.mag > 0) { I.fireSeq++; this.nextTap = now + 0.25 + rand() * 0.5; } return; }
+      const w = intel(sim)[A.site].ways; c.decoy = false; c.way = w[w.length > 1 ? 1 : 0]; c.route = sim.nav.findPath(p.x, p.z, ...c.way.stage) || c.way.path; c.step = c.mid = 0; c.on = true; return;
+    }
+    // first half of the way, then stop at a corner, look and listen for a while
+    const P = c.route, with_ = [...A.crew.values()].filter((o) => o.route === P), n = [...A.crew.values()].filter((o) => o.way === W).indexOf(c); if (!c.mid) c.mid = Math.max(6, Math.min(P.length - 8, Math.floor(P.length * (c.lurk ? 0.5 : 0.6)) - with_.indexOf(c) * 5));
+    const wait = A.lookUntil + (c.lurk ? 9 : 0);
+    if (now < wait && !c.on) { if (this.follow(c, c.mid, this.L.team < 0.4 ? 0 : 1, now - this.goTime < 12)) this.watch(now, c); return; }
+    c.on = true;
+    // on to the last corner before the site. Quiet from here
+    const [cx, cz] = sim.siteCenter(A.site), near = Math.hypot(cx - p.x, cz - p.z) < 27;
+    if (A.ready.has(p.id) || this.follow(c, Math.max(0, P.length - 1 - n * 3), near && this.L.team > 0.4 && left > 55 ? 2 : 1)) { A.report(p, now); this.atCorner(now, W, c, n); }
+  }
+  // Along the planned street, a piece at a time, as far as its point number end.
+  follow(c, end, care, fast) {
+    const p = this.p, R = c.route; let k = Math.min(c.step || Math.min(end, 24), end); if (k < end && Math.hypot(R[k][0] - p.x, R[k][1] - p.z) < 2.5) k = Math.min(end, k + 20); c.step = k;
+    const done = this.advance(R[k][0], R[k][1], care, fast && (end - k > 14 ? 2 : 1)); return done && k >= end;
+  }
+  // Waiting at the last corner: the first one looks round it now and then, the others cover the sides.
+  atCorner(now, W, c, n = c.rank || 0) {
+    const p = this.p; if (n === 0 && this.L.peek > 0.3) { if (now > (c.peekNext || 0)) { c.peekNext = now + 2 + rand() * 2.5; this.startPeek(now, W.last, 0, 0.6 + rand() * 0.8); } const e = W.last[Math.min(W.last.length - 1, 5)]; this.aimYaw = yawTo(e[0] - p.x, e[1] - p.z); this.aimPitch = 0; p.input.crouch = this.quiet; return; }
+    this.watch(now, c);
+  }
+  // Standing guard on the way: eyes on where the path goes on and on the corners around.
+  watch(now, c) {
+    const p = this.p; if (!this.lookAround(now, 3.2)) { if (now >= this.swayNext) { this.swayNext = now + 1 + rand() * 2; const L = c.route, k = L.findIndex((q) => Math.hypot(q[0] - p.x, q[1] - p.z) < 1.2), e = L[Math.min(L.length - 1, k + 12)]; this.watchYaw = rand() < 0.65 ? yawTo(e[0] - p.x, e[1] - p.z) : p.yaw + (rand() - 0.5) * 2.4; } this.aimYaw = this.watchYaw ?? p.yaw; this.aimPitch = 0; } p.input.crouch = this.quiet && this.tempo > 1;
+  }
+  // Onto the site. One plants in a corner that few can see, the others watch the ways the defenders come from.
+  enter(now, A, inSite) {
+    const sim = this.sim, p = this.p, I = p.input, B = intel(sim)[A.site], rush = A.kind === 'rush' ? 0 : 1;
+    if (!inSite) { if (!this.goal || this.goalSite !== A.site) { const q = B?.plant?.length && rand() < 0.6 ? B.plant[rand() * B.plant.length | 0] : this.randomPointIn(A.site); this.goal = [q[0], q[1]]; this.goalSite = A.site; } if (this.advance(this.goal[0], this.goal[1], rush, rush === 0 && now - this.goTime < 7)) this.goal = null; return; }
+    A.first ||= now; const mates = [...sim.players.values()].filter((q) => q !== p && q.alive && q.team === p.team), busy = mates.some((q) => q.act?.type === 'plant'), boss = A.planter && sim.players.get(A.planter);
+    if (!busy && (!boss || !boss.alive || boss === p || sim.siteAt(boss.x, boss.z) !== A.site || !boss.isBot)) {
+      if (this.level === 'easy' || !mates.length || now - A.first > 1 + (this.L.team > 0.8 ? 0.8 : 0) || sim.phaseEnd - now < 25) {
+        A.planter = p.id;
+        if (!this.plantAt) { const q = this.L.team > 0.4 && B?.plant?.length ? B.plant.slice(0, 4).sort((a, b) => Math.hypot(a[0] - p.x, a[1] - p.z) - Math.hypot(b[0] - p.x, b[1] - p.z))[0] : [p.x, p.z]; this.plantAt = { x: q[0], z: q[1], by: now + 4 }; }
+        if (!p.act && !this.plantAt.ok && now < this.plantAt.by && sim.phaseEnd - now > 9) { if (this.advance(this.plantAt.x, this.plantAt.z, 0)) this.plantAt.ok = true; return; }
+        I.interact = true; I.crouch = true; this.scan(now); return;
+      }
+    }
+    this.cover(now, A, B, sim.siteCenter(A.site));
+  }
+  // A place that watches the defenders' ways to (x, z), each man another one.
+  cover(now, A, B, [x, z]) {
+    const p = this.p, sim = this.sim;
+    if (!this.guard || Math.hypot(this.guard.for[0] - x, this.guard.for[1] - z) > 1) {
+      let best = null, bs = -1e9; for (const h of B?.after || []) { const d = Math.hypot(h.x - x, h.z - z); if (d < 3 || d > 18 || (h.lean && rand() > this.L.peek)) continue; let s = h.v - Math.hypot(h.x - p.x, h.z - p.z) * 0.6 + rand() * 6 + (sim.world.los(h.x, 1.55, h.z, x, 0.9, z) ? 7 : 0); for (const o of A.used) if (o.by !== p.id && Math.hypot(o.x - h.x, o.z - h.z) < 3) s -= 20; if (s > bs) { bs = s; best = h; } }
+      if (!best) { const a = rand() * Math.PI * 2, r = 4 + rand() * 6, q = sim.nav.nearestFree(x + Math.cos(a) * r, z + Math.sin(a) * r) || [x, z]; best = { x: q[0], z: q[1], lean: 0, yaw: yawTo(q[0] - x, q[1] - z) }; }
+      this.guard = { ...best, for: [x, z], by: p.id }; for (const o of A.used) if (o.by === p.id) A.used.delete(o); A.used.add(this.guard);
+    }
+    const g = this.guard; if (this.advance(g.x, g.z, 1)) { this.spot = g; this.holdYaw = g.yaw; this.hold(now, [x, z]); }
+  }
+  // The device ticks: keep them away from it.
+  afterPlant(now, dev) {
+    const sim = this.sim, p = this.p, A = plan(sim, 'atk', this.L), B = p.bag;
+    // somebody is working on the device: everyone in earshot turns on them
+    const thief = sim.who((q) => q.alive && q.team !== p.team && q.act?.type === 'defuse');
+    if (thief && Math.hypot(thief.x - p.x, thief.z - p.z) < 32) {
+      if (!this.thiefAt) this.thiefAt = now + this.L.react + 0.3 + rand() * 0.8;
+      if (now > this.thiefAt) {
+        const dx = thief.x - p.x, dz = thief.z - p.z, eye = eyePos(sim.world, p), sees = sim.sight(eye[0], eye[1], eye[2], thief.x, thief.y + thief.height * 0.7, thief.z), d = Math.hypot(dx, dz);
+        if (!sees && !this.nade && this.L.util && !this.triedThief && d > 6 && d < 26 && (B.fire || B.frag)) { const r = this.aimNade(B.fire ? 'fire' : 'frag', dev.x, dev.z, now); if (r !== null) this.triedThief = true; if (r) return; }
+        this.peek = null; if (sees) this.scan(now, true); else this.goto(dev.x, dev.z, true);
+        this.aimYaw = yawTo(dx, dz); this.aimPitch = Math.atan2(thief.y + 0.9 - eye[1], d); return;
+      }
+    } else this.thiefAt = 0;
+    if (!thief && dev.explodeAt - now < 6.5 && this.L.team > 0.4) { this.flee(now, dev); return; }      // nobody can stop it any more: get away from it
+    this.cover(now, A, intel(sim)[dev.site], [dev.x, dev.z]);
+  }
+  flee(now, dev) {
+    if (!this.away || this.away.for !== dev.explodeAt) { const sim = this.sim, p = this.p; let best = null, bs = -1e9; for (let i = 0; i < 24; i++) { const a = rand() * 6.283, d = 12 + rand() * 14, x = p.x + Math.cos(a) * d, z = p.z + Math.sin(a) * d; if (!sim.nav.isFree(x, z)) continue; const s = Math.hypot(x - dev.x, z - dev.z) + (sim.world.los(x, 1, z, dev.x, 1, dev.z) ? 0 : 8) - d * 0.5; if (s > bs) { bs = s; best = [x, z]; } } this.away = { at: best || [p.x, p.z], for: dev.explodeAt }; }
+    this.peek = null; if (this.goto(...this.away.at)) this.scan(now);
+  }
+  // Defenders after the plant: one defuses, the others cover. They go in together, whoever is early waits a little way off.
+  retake(now, dev) {
+    const sim = this.sim, p = this.p, I = p.input, d = Math.hypot(dev.x - p.x, dev.z - p.z), busy = sim.who((q) => q !== p && q.alive && q.team === p.team && q.act?.type === 'defuse');
+    if (busy && d < 7) { if (!this.lookAround(now, 3.2)) this.scan(now); I.crouch = this.quiet; return; }
+    const need = (p.kit ? KIT_TIME : TIMING.defuseTime) + Math.max(0, d - 1.3) / 4.4; if (!p.act && dev.explodeAt - now < need - 0.3 && this.L.team > 0.4) { this.flee(now, dev); return; }      // too late: save yourself
+    if (this.gather !== dev.explodeAt) { this.gather = dev.explodeAt; this.goInAt = now + (6 + rand() * 1.5) * (0.6 + this.L.team * 0.4) + 1; }
+    if (now < this.goInAt && d > 9 && d < 18) { const wait = [...sim.players.values()].some((q) => q !== p && q.alive && q.team === p.team && Math.hypot(q.x - dev.x, q.z - dev.z) > 19); if (wait) { this.scan(now, true); this.aimYaw = yawTo(dev.x - p.x, dev.z - p.z) + (this.glance || 0) * 0.6; I.crouch = this.tempo > 1; return; } }
+    if (d < 1.3) { this.peek = null; I.interact = true; I.crouch = true; this.aimPitch = -0.6; return; }
+    this.advance(dev.x, dev.z, d < 22 && dev.explodeAt - now > 16 ? 1 : 0);
   }
 
   doReinforce(now) {
@@ -638,15 +688,17 @@ export class BotBrain {
     }
   }
 
-  hold(now) {
-    const I = this.p.input;
+  // Holding an angle. Behind a corner only the head comes out to that side, and goes back in now and then.
+  hold(now, back = null) {
+    const p = this.p, I = p.input, s = this.spot, lean = s && s.lean && Math.hypot(s.x - p.x, s.z - p.z) < 0.9;
     if (now >= this.swayNext) {
-      this.swayNext = now + 1.5 + rand() * 2.5;
-      this.aimYaw = this.holdYaw + (rand() - 0.5) * (rand() < 0.7 ? 0.24 : 1.8);      // eyes on the way in, a look around now and then
-      this.aimPitch = (rand() - 0.5) * 0.1;
-      this.holdCrouch = rand() < 0.35; this.holdAds = this.level !== 'easy' && rand() < 0.85;
+      const look = lean ? 0.94 : 0.78; this.swayNext = now + 1.5 + rand() * 2.5;
+      const r = rand(); this.swayTo = back && r > 0.72 && !lean ? yawTo(back[0] - p.x, back[1] - p.z) + (rand() - 0.5) * 0.4 : this.holdYaw + (rand() - 0.5) * (r < look ? 0.2 : 1.7);      // eyes on the way in, a look around now and then
+      this.holdCrouch = rand() < (s?.low ? 0.6 : 0.3); this.holdAds = this.level !== 'easy' && rand() < 0.85; this.holdPitch = -0.025 - rand() * 0.035;      // people wait with the sights on the chest
     }
-    I.crouch = !!this.holdCrouch; I.ads = !!this.holdAds;      // an angle is held with the sights up, most of the time
+    this.aimYaw = this.swayTo ?? this.holdYaw; this.aimPitch = this.holdPitch ?? -0.03;
+    if (lean) { if (now > this.outNext) { this.out = !this.out; this.outNext = now + (this.out ? 2 + rand() * 3.5 : 0.5 + rand() * 1.3); } if (this.out) this.aimYaw = this.holdYaw + (this.swayTo - this.holdYaw || 0) * 0.35; this.peek = { hold: true, side: s.lean, yaw: this.holdYaw, x: p.x, z: p.z, until: now, hideAt: this.out ? 0 : now, hideFor: 0.2 }; I.lean = this.out ? s.lean : 0; }
+    I.crouch = !!this.holdCrouch && !lean; I.ads = !!this.holdAds;      // an angle is held with the sights up, most of the time
   }
 
   scan(now, still) {
@@ -682,7 +734,7 @@ export class BotBrain {
     const dx = tgt[0] - p.x, dz = tgt[1] - p.z;
     const l = Math.hypot(dx, dz) || 1;
     I.mx = dx / l; I.mz = dz / l;
-    I.walk = walk || (this.quiet && dGoal < 13 && dGoal > 2 && !sim.device && sim.phase === PHASE.ACTION && !sim.arena && !sim.training);
+    I.walk = walk;
     this.moving = true;
     this.moveYaw = yawTo(dx, dz);
     // eyes on where the path leads, a few metres ahead, with a look to the side now and then
@@ -693,6 +745,47 @@ export class BotBrain {
     this.aimPitch = 0;
     if (this.pathIdx >= path.length - 1 && l < 0.5) { this.path = null; return true; }
     return false;
+  }
+
+  // Going somewhere like somebody who expects company. care 0: just run. 1: run, eyes on every corner, a look round some of them. 2: quiet, and a look round each.
+  advance(x, z, care = 1, fast = false) {
+    const sim = this.sim, p = this.p, I = p.input, now = sim.time; if (this.peek && !this.peek.hold && now < this.peek.until && this.doPeek(now)) return false; if (this.peek?.hold) this.peek = null;
+    const far = Math.hypot(x - p.x, z - p.z); if (this.goto(x, z, true, care === 2)) return true; if (!this.moving) return false;
+    if (fast && (far > 9 || fast === 2)) { this.fast = true; return false; }
+    if (!care || this.level === 'easy' && care < 2) return false;
+    if (now > this.cornerAt) {
+      this.cornerAt = now + 0.1; const P = this.path, e = eyePos(sim.world, p); let L = 0, a = p.x, b = p.z, k = this.pathIdx, hid = -1;
+      for (; k < P.length && L < 6; k++) { L += Math.hypot(P[k][0] - a, P[k][1] - b); [a, b] = P[k]; if (!sim.world.los(e[0], 1.55, e[2], a, 1.4, b)) { hid = k; break; } }
+      if (hid >= 0 && L < 2.8 && !this.peeked.some((q) => now - q[2] < 14 && Math.hypot(q[0] - p.x, q[1] - p.z) < 3)) { if (rand() < this.L.peek * (care === 2 ? 1 : 0.4)) { if (this.startPeek(now, P, hid, 0.4 + rand() * 0.7)) { this.doPeek(now); return false; } } else this.peeked.push([p.x, p.z, now]); if (this.peeked.length > 6) this.peeked.shift(); }
+    }
+    this.lookAround(now, 1.5);
+    // not on each other's heels
+    for (const q of sim.players.values()) if (q !== p && q.alive && q.team === p.team && Math.abs(q.x - p.x) < 1.5 && Math.abs(q.z - p.z) < 1.5 && q.isBot && Math.hypot(q.x - x, q.z - z) < far - 0.3 && (q.x - p.x) * I.mx + (q.z - p.z) * I.mz > 0.5 && now > (this.queue || 0)) { if (!this.queueFrom) this.queueFrom = now; if (now - this.queueFrom > 0.7) { this.queueFrom = 0; this.queue = now + 2.5; } else { I.mx = I.mz = 0; this.moving = false; } break; }
+    return false;
+  }
+  // Can leaning show something of path L (from node i on) that is hidden from here? Then do it for a moment.
+  leanAt(x, y, z, L, i) {
+    const w = this.sim.world; let best = -1, side = 0, yaw = 0;
+    for (const s of [1, -1]) for (let k = Math.min(L.length - 1, i + 9); k >= i && k > best; k--) { const h = yawTo(L[k][0] - x, L[k][1] - z), rx = Math.cos(h) * 0.42 * s, rz = -Math.sin(h) * 0.42 * s; if (!w.los(x, y, z, L[k][0], 1.4, L[k][1]) && w.los(x, y, z, x + rx * 1.3, y, z + rz * 1.3) && w.los(x + rx, y, z + rz, L[k][0], 1.4, L[k][1])) { best = k; side = s; yaw = h; break; } }
+    return side ? { side, yaw } : null;
+  }
+  startPeek(now, L, i, dur) {
+    const p = this.p, q = this.leanAt(p.x, p.y + p.height - 0.25, p.z, L, i); if (!q) return false; this.peeked.push([p.x, p.z, now]); this.peek = { side: q.side, yaw: q.yaw, x: p.x, z: p.z, until: now + 0.25 + dur, hideAt: 0, hideFor: 0 }; return true;
+  }
+  lean(P, now) { this.p.input.lean = P.hideAt && now >= P.hideAt && now < P.hideAt + P.hideFor ? 0 : P.side; }
+  doPeek(now) {
+    const p = this.p, I = p.input, P = this.peek; if (Math.hypot(P.x - p.x, P.z - p.z) > 1) { this.peek = null; return false; }
+    this.lean(P, now); this.aimYaw = this.lastSeen && now - this.lastSeen.t < 3 ? yawTo(this.lastSeen.x - p.x, this.lastSeen.z - p.z) : P.yaw + Math.sin(now * 2.6 + this.goTime) * 0.12; this.aimPitch = 0; I.ads = this.L.peek > 0.3; this.moving = false; return true;
+  }
+  // Eyes on the corners somebody could stand in, one after the other. wide: how far to the side of the way ahead (rad)
+  lookAround(now, wide) {
+    const sim = this.sim, p = this.p, A = intel(sim).angles; if (!A.length || this.L.peek < 0.2) return false;
+    if (now > this.lookNext) {
+      this.lookNext = now + (0.35 + rand() * 0.35) / (0.6 + this.L.peek * 0.4); this.lookAt = null; const to = this.moving ? this.moveYaw : p.yaw, L = [];
+      for (let i = 0; i < A.length; i++) { const dx = A[i][0] - p.x, dz = A[i][1] - p.z, d = Math.abs(dx) + Math.abs(dz); if (d < 3.5 || d > 24 || (this.cleared.get(i) || 0) > now) continue; const a = Math.abs(wrapAngle(yawTo(dx, dz) - to)); if (a < wide) L.push([a + d * 0.045 + rand() * 0.3, i]); }
+      L.sort((a, b) => a[0] - b[0]); const e = eyePos(sim.world, p); for (let k = 0; k < Math.min(6, L.length); k++) { const i = L[k][1], [x, z] = A[i]; if (sim.world.los(e[0], e[1], e[2], x, 1.3, z)) { this.lookAt = A[i]; this.cleared.set(i, now + 7 + rand() * 4); break; } }
+    }
+    if (!this.lookAt) return false; this.aimYaw = yawTo(this.lookAt[0] - p.x, this.lookAt[1] - p.z); this.aimPitch = 0; return true;
   }
 
   stuck(now) {

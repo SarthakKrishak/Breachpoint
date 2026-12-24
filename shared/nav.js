@@ -130,8 +130,8 @@ export class NavGrid {
     return null;
   }
 
-  // Returns array of [x,z] waypoints or null.
-  findPath(sx, sz, tx, tz, maxIter = 40000) {
+  // Returns array of [x,z] waypoints or null. cost: how much dearer each cell is than normal (used to find a second and third way round)
+  findPath(sx, sz, tx, tz, maxIter = 120000, cost = null) {
     const w = this.w, h = this.h, st = this.state;
     let [sc, sr] = this.cellOf(sx, sz);
     let [tc, tr] = this.cellOf(tx, tz);
@@ -170,7 +170,7 @@ export class NavGrid {
             // no corner cutting
             if (st[r * w + nc] !== FREE || st[nr * w + c] !== FREE) continue;
           }
-          const step = (dr && dc ? 1.4142 : 1) * (s === BREAKABLE ? 8 : 1);
+          const step = (dr && dc ? 1.4142 : 1) * (s === BREAKABLE ? 8 : 1) * (cost ? cost[ni] : 1);
           const ng = g[cur] + step;
           if (seen[ni] !== gen || ng < g[ni]) {
             seen[ni] = gen; g[ni] = ng; parent[ni] = cur;

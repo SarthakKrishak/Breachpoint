@@ -18,9 +18,10 @@ import { Display, mmss } from './gfx/display.js';
 
 const QUALITY = {
   low: { px: 0.8, min: 0.45, aa: 0, tex: 256, aniso: 2, shadow: 2048, dyn: 512, bloom: false, macro: false, fx: 0.6, scope: 448, sharp: 0.45 },
-  medium: { px: 1, min: 0.5, aa: 2, tex: 512, aniso: 4, shadow: 2048, dyn: 1024, bloom: true, macro: true, fx: 0.85, scope: 640, sharp: 0.3 },
+  medium: { px: 1, min: 0.5, aa: 2, tex: 512, aniso: 2, shadow: 2048, dyn: 1024, bloom: true, macro: true, fx: 0.85, scope: 640, sharp: 0.3 },
   high: { px: 1.5, min: 0.65, aa: 4, tex: 1024, aniso: 8, shadow: 4096, dyn: 1024, bloom: true, macro: true, fx: 1, scope: 896, sharp: 0.2 },
 };
+const ownProp = (im) => { im.geometry.boundingSphere || im.geometry.computeBoundingSphere(); im.instanceMatrix.setUsage(THREE.DynamicDrawUsage); const all = im.instanceMatrix.array.slice(); return { im, all, now: Array.from({ length: im.count }, (_, i) => i), balls: Array.from({ length: im.count }, (_, i) => im.geometry.boundingSphere.clone().applyMatrix4(new THREE.Matrix4().fromArray(all, i * 16))) }; };
 const BIAS = new THREE.Matrix4().set(0.5, 0, 0, 0.5, 0, 0.5, 0, 0.5, 0, 0, 0.5, 0.5, 0, 0, 0, 1), _v = new THREE.Vector3(), _w = new THREE.Vector3(), _m4 = new THREE.Matrix4(), N6 = [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]];
 const DUST = { drywall: 0xe6e2d8, plaster: 0xe0c49c, plywood: 0xb08a58, wood: 0x8a6238, sand: 0xc9a878, mud: 0xb8925f, sandstone: 0xd4b088, sandstone_dark: 0xb89468, brick: 0x9a6a58, brick_dark: 0x7a5a4c, concrete: 0xa8a49c, concrete_wall: 0xc8c4bc, asphalt: 0x6a6a6a, dock: 0x9c9c98, carpet: 0x5a6472, crate: 0xb08a58 };
 const METAL = /metal|container|car|truck|rack|barrel|roof$|reinforced|glass|counter|shed|hull|crane/, WOOD = /wood|crate|desk|table|palm|plywood/;
@@ -32,7 +33,7 @@ export class Renderer {
     const gl = this.gl = new THREE.WebGLRenderer({ canvas, antialias: false, alpha: false, depth: false, stencil: false, powerPreference: 'high-performance' });
     gl.setPixelRatio(1); gl.toneMapping = THREE.NoToneMapping; gl.outputColorSpace = THREE.LinearSRGBColorSpace; gl.shadowMap.enabled = false; gl.info.autoReset = false; gl.debug.checkShaderErrors = /dev\.html|debug/.test(location.href);
     this.scene = new THREE.Scene(); this.scene.matrixWorldAutoUpdate = false; this.camera = new THREE.PerspectiveCamera(65, 1, 0.05, 900); this.camera.rotation.order = 'YXZ'; this.camera.layers.enable(1); this.scopeCam = new THREE.PerspectiveCamera(10, 1, 0.12, 900);
-    this.pipe = new Pipeline(gl); this.vm = new Viewmodel(this.scene); this.fx = new Fx(this.scene, 1); this.clouds = new Clouds(this.fx); G.uNoise.value = noise3(); this.players = new Map(); this.charges = new Map(); this.nades = new Map(); this.expo = 1; this.shake = 0; this.quake = 0; this.zoom = 1; this.ads = 0; this.hurtAmt = 0; this.flashAmt = 0; this.deadAmt = 0; this.depth = new THREE.MeshBasicMaterial({ side: THREE.DoubleSide, colorWrite: false, polygonOffset: true, polygonOffsetFactor: 1.5, polygonOffsetUnits: 3 }); this.sunCam = new THREE.OrthographicCamera(); this.dynCam = new THREE.OrthographicCamera(-16, 16, 16, -16, 1, 120); this.sunCam.layers.set(2); this.depthS = this.depth.clone(); this.pool = []; this.frustum = new THREE.Frustum(); this.ball = new THREE.Sphere(new THREE.Vector3(), 2.2);
+    this.pipe = new Pipeline(gl); this.vm = new Viewmodel(this.scene); this.fx = new Fx(this.scene, 1); this.clouds = new Clouds(this.fx); G.uNoise.value = noise3(); this.players = new Map(); this.charges = new Map(); this.props = []; this.nades = new Map(); this.expo = 1; this.shake = 0; this.quake = 0; this.zoom = 1; this.ads = 0; this.hurtAmt = 0; this.flashAmt = 0; this.deadAmt = 0; this.depth = new THREE.MeshBasicMaterial({ side: THREE.DoubleSide, colorWrite: false, polygonOffset: true, polygonOffsetFactor: 1.5, polygonOffsetUnits: 3 }); this.sunCam = new THREE.OrthographicCamera(); this.dynCam = new THREE.OrthographicCamera(-16, 16, 16, -16, 1, 120); this.sunCam.layers.set(2); this.depthS = this.depth.clone(); this.pool = []; this.frustum = new THREE.Frustum(); this.ball = new THREE.Sphere(new THREE.Vector3(), 2.2);
     this.applyQuality(); window.addEventListener('resize', () => this.resize()); loadSoldier().catch(() => {}); loadHands().catch(() => {});
   }
   get Q() { return QUALITY[this.settings.quality] || QUALITY.medium; }
@@ -55,12 +56,12 @@ export class Renderer {
     const [vol, env, sky] = await Promise.all([loadVolume(map.id), loadEnv(look.env || look.sky), bitmap(`/assets/sky/${look.sky}.webp`), loadSurfaces(mapSurfaces(map), q.tex, q.aniso), loadSoldier(), loadHands()]);
     if (tok !== this.tok) return false; progress(0.55); this.map = map; this.world = world; this.mode = mode; this.look = look; this.vol = vol; applyLook(map.id, vol, env);
     const st = new THREE.Texture(sky); st.colorSpace = THREE.SRGBColorSpace; st.flipY = false; st.generateMipmaps = false; st.minFilter = THREE.LinearFilter; st.wrapS = THREE.RepeatWrapping; st.needsUpdate = true; this.sky = skyMesh(st, look); this.skyTex = st;
-    const { group, labels } = await buildMap(map, world, mode); if (tok !== this.tok) { this.drop(group); return false; } this.group = group; this.labels = labels; group.add(this.sky); this.scene.add(group); this.walls = new Walls(world, group); progress(0.8); await frame();
+    const { group, labels } = await buildMap(map, world, mode); if (tok !== this.tok) { this.drop(group); return false; } this.group = group; this.labels = labels; this.props = []; group.traverse((o) => { if (o.isInstancedMesh) this.props.push(ownProp(o)); }); group.add(this.sky); this.scene.add(group); this.walls = new Walls(world, group); progress(0.8); await frame();
     this.fitSun(); this.clouds.map(map, world); this.fx.clear(); this.shDirty = true; this.dynClear = true; this.vm.root.visible = false; await this.warm(); progress(1); this.ready = tok === this.tok; return this.ready;
   }
   drop(g) { g.traverse((o) => { if (o.isInstancedMesh) o.dispose(); if (o.geometry && !o.userData.shared) o.geometry.dispose(); if (o.isSprite) { o.material.map.dispose(); o.material.dispose(); } }); }
   unload() {
-    if (this.group) { this.scene.remove(this.group); this.drop(this.group); this.skyTex.dispose(); this.sky.material.dispose(); this.group = null; this.walls = null; }
+    if (this.group) { this.scene.remove(this.group); this.drop(this.group); this.skyTex.dispose(); this.sky.material.dispose(); this.group = null; this.walls = null; this.props = []; }
     for (const [, p] of this.players) this.dropPlayer(p); this.players.clear(); this.clearRoundFx();
   }
   dropPlayer(p) { this.scene.remove(p.op.root); if (!this.pool.includes(p.op)) this.pool.push(p.op); this.dropTag(p); }
@@ -68,10 +69,10 @@ export class Renderer {
   // compile everything and touch every texture before the loading screen goes away
   async warm() {
     const ids = [...Object.keys(WEAPONS), ...Object.keys(ITEMS)], list = []; for (const t of [0, 1]) for (let i = 0; i < 5; i++) { const o = this.pool[i + t * 5] ||= new Operator(); o.setTint(t); o.root.visible = true; o.lx = null; o.update({ x: i, y: 0, z: t * 2, yaw: 0, w: ids[(i + t * 5) % ids.length], al: 1 }, 0.016); this.scene.add(o.root); list.push(o); } for (const id of ids) this.vm.set(id, 0, opticFor(id, this.settings.optics).id); this.vm.root.visible = true; this.setDevice({ s: 'planted', x: 0, y: 0, z: 0, left: 40 }); this.syncNades(NADE_IDS.map((_, i) => [-1 - i, i, 0, 1, 0])); this.setArc(new Float32Array(30), 10); this.vm.win.visible = this.vm.lens.visible = true; this.fx.sparks(0, 1, 0, 1, 1); this.fx.chunk(0, 1, 0, 0, 0, 0, 0.1, 0.1, 0.1, 1, 1, 1); this.fx.tracer(_v.set(0, 1, 0), [0, 0, 1], 5, 500); this.fx.decal(0, -5, 0, 0, 1, 0, 0, 0.1); this.fx.update(0.001);
-    const all = [], draw = async () => { this.scene.updateMatrixWorld(true); this.scene.traverse((o) => { if (o.frustumCulled) { all.push(o); o.frustumCulled = false; } }); try { await this.gl.compileAsync(this.scene, this.camera); } catch { /* drawn anyway */ } this.frame(); };
+    const all = [], draw = async () => { this.scene.updateMatrixWorld(true); this.scene.traverse((o) => { if (o.frustumCulled) { all.push(o); o.frustumCulled = false; } }); try { await this.gl.compileAsync(this.scene, this.camera); } catch { /* drawn anyway */ } this.frame(true); };
     this.vm.set('pistol', 0, opticFor('pistol', this.settings.optics).id); await draw(); this.vm.set('rifle', 0, 'x20'); this.vm.set('dmr', 1, 'x30');      // the scanned pistol has a material of its own
     this.scene.updateMatrixWorld(true); this.scene.traverse((o) => { if (o.frustumCulled) { all.push(o); o.frustumCulled = false; } });
-    try { await this.gl.compileAsync(this.scene, this.camera); } catch { /* drawn anyway */ } this.shDirty = this.dynClear = true; this.shadows(true); this.scope(0.2); this.frame(); for (const o of all) o.frustumCulled = true; this.scope(0.2); this.vm.root.visible = false; for (const o of list) this.scene.remove(o.root); this.setDevice(null); this.syncNades([]); this.setArc(null); this.fx.clear(); this.vm.key = ''; this.pipe.skip = 6; this.pipe.scale = this.pipe.full ? this.pipe.scale : 0.8; await frame();
+    try { await this.gl.compileAsync(this.scene, this.camera); } catch { /* drawn anyway */ } this.shDirty = this.dynClear = true; this.shadows(true); this.scope(0.2); this.frame(true); for (const o of all) o.frustumCulled = true; this.scope(0.2); this.vm.root.visible = false; for (const o of list) this.scene.remove(o.root); this.setDevice(null); this.syncNades([]); this.setArc(null); this.fx.clear(); this.vm.key = ''; this.pipe.skip = 6; this.pipe.scale = this.pipe.full ? this.pipe.scale : 0.8; await frame();
   }
   fitSun() {
     const [x0, z0, x1, z1] = this.map.bounds, d = G.uSunDir.value, c = this.sunCam; this.hasSun = this.look.sunMul > 0; G.uShadowPx.value = this.hasSun ? 1 / this.Q.shadow : 0; if (!this.hasSun) return;
@@ -80,7 +81,7 @@ export class Renderer {
   shadows(warm = false) {
     if (!this.hasSun) return; const gl = this.gl, s = this.scene, now = performance.now();
     s.overrideMaterial = this.depth;
-    if (this.shDirty || (this.walls?.changed && now - (this.shAt || 0) > 150)) { this.shDirty = false; if (this.walls) this.walls.changed = false; this.shAt = now; gl.setRenderTarget(this.shTex); gl.render(s, this.sunCam); }
+    if (this.shDirty || (this.walls?.changed && now - (this.shAt || 0) > 150)) { this.shDirty = false; if (this.walls) this.walls.changed = false; this.shAt = now; this.cull(null); gl.setRenderTarget(this.shTex); gl.render(s, this.sunCam); }
     if (!warm && (this.dynT ^= 1)) { s.overrideMaterial = null; return; }                    // moving shadows are refreshed every other frame
     let any = warm; for (const p of this.players.values()) any ||= p.op.root.visible; if (any || this.dynClear) { this.dynClear = any; if (this.group) this.group.visible = false; const c = this.dynCam, d = G.uSunDir.value, k = this.camera.position; c.position.set(Math.round(k.x), 0, Math.round(k.z)).addScaledVector(d, 60); c.lookAt(Math.round(k.x), 0, Math.round(k.z)); c.updateMatrixWorld(true); G.uShadowDynMat.value.copy(BIAS).multiply(c.projectionMatrix).multiply(c.matrixWorldInverse); gl.setRenderTarget(this.dyTex); c.layers.set(3); s.overrideMaterial = this.depthS; gl.render(s, c); gl.autoClear = false; c.layers.set(4); s.overrideMaterial = this.depth; gl.render(s, c); gl.autoClear = true; if (this.group) this.group.visible = true; }      // nothing of the map moves, so it is not even looked at
     s.overrideMaterial = null;
@@ -185,9 +186,17 @@ export class Renderer {
   }
   meanLight() { const [a, b, c, d] = this.map.bounds; let s = 0, n = 0; for (let x = a + 2; x < c; x += 3) for (let z = b + 2; z < d; z += 3) { s += Math.log(1e-3 + lightAt(this.vol, x, 1.6, z)); n++; } return Math.exp(s / n); }
   scope(k) {
-    const s = this.vm.scope, c = this.scopeCam, m = this.camera, T = s.R * 1.25 * this.baseTan() / s.mag; c.position.copy(m.position); c.quaternion.copy(m.quaternion); c.fov = Math.atan(T) * 360 / Math.PI; c.aspect = 1; c.updateProjectionMatrix(); c.updateMatrixWorld(true); this.gl.setRenderTarget(this.scopeRT); this.gl.render(this.scene, c); void k;
+    const s = this.vm.scope, c = this.scopeCam, m = this.camera, T = s.R * 1.25 * this.baseTan() / s.mag; c.position.copy(m.position); c.quaternion.copy(m.quaternion); c.fov = Math.atan(T) * 360 / Math.PI; c.aspect = 1; c.updateProjectionMatrix(); c.updateMatrixWorld(true); this.cull(c); this.gl.setRenderTarget(this.scopeRT); this.gl.render(this.scene, c); void k;
   }
-  frame() { this.gl.setRenderTarget(this.pipe.region()); this.gl.render(this.scene, this.camera); this.pipe.finish(); }
+  // furniture and props outside the view are not sent to the graphics chip. no camera: all of them
+  cull(cam) {
+    if (cam) this.frustum.setFromProjectionMatrix(_m4.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse));
+    for (const p of this.props) {
+      const im = p.im, to = im.instanceMatrix.array; let n = 0, moved = false; for (let i = 0; i < p.balls.length; i++) { if (cam && !this.frustum.intersectsSphere(p.balls[i])) continue; if (p.now[n] !== i) { p.now[n] = i; moved = true; for (let k = 0; k < 16; k++) to[n * 16 + k] = p.all[i * 16 + k]; } n++; }
+      im.count = n; if (moved) im.instanceMatrix.needsUpdate = true;
+    }
+  }
+  frame(all = false) { this.cull(all ? null : this.camera); this.gl.setRenderTarget(this.pipe.region()); this.gl.render(this.scene, this.camera); this.pipe.finish(); }
   render(ms = 16) {
     if (!this.group) return; this.redraw = false; const c = this.camera, sh = this.shake + (this.quake || 0), rx = c.rotation.z, t = performance.now() / 1000; if (sh > 0.004) { c.rotation.z += Math.sin(t * 41) * sh * 0.022; c.position.x += Math.sin(t * 53) * sh * 0.018; c.position.y += Math.sin(t * 47 + 1) * sh * 0.018; }
     c.updateMatrixWorld(true); this.vm.place(c); for (const p of this.players.values()) if (p.op.root.visible) p.op.root.updateMatrixWorld(true); this.gl.info.reset(); const u = this.pipe.u, s = this.vm.scope; u.hurt.value = this.hurtAmt; u.flash.value = this.flashAmt; u.dead.value = this.deadAmt; u.scope.value.set(0.5 + s.cx * 0.5 / this.aspect * 1, 0.5 + s.cy * 0.5, s.r || 1, s.k);

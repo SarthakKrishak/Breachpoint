@@ -9,15 +9,10 @@ import { gunMesh } from './guns.js';
 import { TABLE, tableSlots } from '/shared/arena.js';
 import { WEAPONS } from '/shared/constants.js';
 import { edgeWall, crane, beyond } from './port.js';
+import { facade, lift, officeWall } from './facades.js';
+import { FLOORS } from './floors.js';
 
 const CH = 24, rng = (s) => () => { s = (s * 16807) % 2147483647; return s / 2147483647; };
-// floor areas with their own surface: [x0, z0, x1, z1, surface]
-const FLOORS = {
-  nightfall: [[-18, -6, 18, 22, 'floor'], ...[-30, -24, -18, -12, -6, 0, 6, 12, 18, 24, 30].map((x) => [x - 1.2, -16.6, x + 1.2, -16.45, 'paint']), ...[0, 1, 2, 3, 4, 5].map((i) => [20.5, 7 + i * 2.6, 23.2, 7.12 + i * 2.6, 'paint']), ...[0, 1, 2, 3, 4, 5, 6].map((i) => [-2.4 + i * 0.75, -9.6, -2 + i * 0.75, -6.9, 'paint'])],
-  dune: [[-20, 0, -6, 16, 'stone'], [6, 4, 20, 20, 'stone'], [-3.4, -9.6, 3.4, 12, 'sandstone_dark']],
-  highrise: [[16, -22, 28, -10, 'laminate'], [14, 6, 28, 22, 'floor'], [-6, -22, 6, -16, 'laminate'], [-6, 16, 6, 22, 'laminate'], [-28, -1.5, 28, 1.5, 'laminate']],
-  breakwater: [[-38, -18.7, 30.5, -11.8, 'asphalt'], [-30, -8, -8, 16, 'floor'], [-4, -3.5, 2, 3.5, 'floor'], [30.5, -32, 30.7, 32, 'crane'], [31.78, -32, 31.92, 32, 'metal'], [36.78, -32, 36.92, 32, 'metal'], ...[-36, -30, -24, -18, -12, -6, 0, 6, 12, 18, 24].map((x) => [x, -15.35, x + 2.6, -15.2, 'paint']), ...[0, 1, 2, 3, 4].map((i) => [-27 + i * 0.9, -11.4, -26.5 + i * 0.9, -8.4, 'crane'])],
-};
 export const mapSurfaces = (map) => [...new Set([...Object.keys(SURF)])].filter((k) => map.theme === 'office' ? !/sand|mud|palm|brick|asphalt|rock|leaf/.test(k) : map.theme === 'night' ? !/sandstone|mud|palm|plaster|leaf|laminate|carpet/.test(k) : map.theme === 'port' ? !/sand|stone|mud|palm|plaster|leaf|laminate|carpet|brick|rock|sofa|partition/.test(k) : !/brick|asphalt|laminate|carpet/.test(k)).concat(map.theme === 'night' ? ['mud'] : map.theme === 'office' ? ['mud', 'sandstone'] : map.theme === 'port' ? [] : ['sofa']);
 
 export function skyMesh(tex, look) {
@@ -57,12 +52,13 @@ export async function buildMap(map, world, mode) {
     const [a, y0, c] = b.min, [A, Y, C] = b.max, g = at(b).w, edge = a < x0 || A > x1 || c < z0 || C > z1;
     if (office && edge && b.mat === 'concrete_wall' && Y > 3) { windows(b, g); continue; }
     if (port && edge) { edgeWall(b, map.bounds, geoAt); continue; }
-    if (D.dress(b)) continue;
+    if (!b.block && D.dress(b)) continue;
     const m = SURF[b.mat] ? b.mat : 'concrete';
     // long pieces are cut at chunk borders so they cull well
     const nx = Math.max(1, Math.ceil((A - a) / 30)), nz = Math.max(1, Math.ceil((C - c) / 30));
     for (let i = 0; i < nx; i++) for (let k = 0; k < nz; k++) { const p = a + (A - a) * i / nx, P = a + (A - a) * (i + 1) / nx, q = c + (C - c) * k / nz, Q = c + (C - c) * (k + 1) / nz; geoAt((p + P) / 2, (q + Q) / 2).w.box(p, y0, q, P, Y, Q, m, (y0 < 0.01 ? 'Y' : '') + (i ? 'X' : '') + (i < nx - 1 ? 'x' : '') + (k ? 'Z' : '') + (k < nz - 1 ? 'z' : '')); }
-    trims(b, g, edge);
+    if (!b.block) trims(b, g, edge);
+    if (office && b.mat === 'concrete_wall' && y0 < 0.1 && Y > 3) officeWall(b, geoAt, (X, p) => X && map.decor.some((d) => d.type === 'lift' && Math.abs(d.z - p) < 0.1));
   }
   function trims(b, g, edge) {
     const [a, y0, c] = b.min, [A, Y, C] = b.max, w = A - a, d = C - c, X = w > d, e = 0.05;
@@ -96,6 +92,8 @@ export async function buildMap(map, world, mode) {
     if (d.type === 'hangLight') { D.scan('hanging_industrial_lamp', d.x, d.y - 0.62, d.z, 0, 0.94, 0); halos.push([d.x, d.y - 0.54, d.z, 1.9, [1, 0.72, 0.4]]); }
     if (d.type === 'ceilLight') { g.w.box(d.x - 0.62, d.y - 0.03, d.z - 0.32, d.x + 0.62, d.y, d.z + 0.32, 'white', 'y'); g.w.box(d.x - 0.57, d.y - 0.034, d.z - 0.27, d.x + 0.57, d.y - 0.03, d.z + 0.27, 'glow_cool', 'xXyzZ'); }
     if (d.type === 'crane') crane(d, geoAt);
+    if (d.type === 'block') facade(d, map.theme, map.bounds, geoAt);
+    if (d.type === 'lift') lift(d, geoAt);
     if (d.type === 'palm') { const f = g.f; for (let i = 0; i < 15; i++) { const a = i * 2.4, L = 2.5 + R() * 0.8, up = 0.95 - (i % 3) * 0.5, n = 6; let p = [0, 0]; const P = [p]; for (let k = 1; k <= n; k++) { const s = up - k * 0.33; p = [p[0] + Math.cos(s) * L / n, p[1] + Math.sin(s) * L / n]; P.push(p); } const ca = Math.cos(a), sa = Math.sin(a), W = (k) => 0.42 * Math.sin(Math.PI * Math.min(1, (k + 0.6) / (n + 0.7))) ; for (let k = 0; k < n; k++) for (const s of [-1, 1]) { const q = (j, e) => { const w = W(j) * e * s; return [d.x + ca * P[j][0] - sa * w, d.y + P[j][1] - e * 0.16, d.z + sa * P[j][0] + ca * w]; }, A = q(k, 0), B = q(k + 1, 0), C2 = q(k + 1, 1), D2 = q(k, 1), nn = [0, 1, 0], uv = [[0, k], [0, k + 1], [0.4, k + 1], [0.4, k]], sh = 0.7 + R() * 0.35; f.quad([A, B, C2, D2], nn, uv, 'leaf', sh); f.quad([D2, C2, B, A], [0, -0.6, 0], uv, 'leaf', sh * 0.7); } } }
   }
 
@@ -113,15 +111,16 @@ export async function buildMap(map, world, mode) {
   // ── beyond the map
   const far = new Geo(), pad = 160;
   if (!office) { const m = look.floor; for (const [a, b, c, d] of [[x0 - pad, z0 - pad, x1 + pad, z0], [x0 - pad, z1, x1 + pad, z1 + pad], [x0 - pad, z0, x0, z1], [x1, z0, x1 + pad, z1]]) far.box(a, -0.1, b, c, 0, d, m, 'xXYzZ'); }
-  if (night) for (let i = 0; i < 46; i++) {
+  if (night) for (let i = 0; i < 64; i++) {
     const side = i % 4, u = R(), w = 9 + R() * 13, h = 11 + R() * 30, d = 9 + R() * 10, off = 7 + R() * 26, x = side < 2 ? x0 - 20 + u * (x1 - x0 + 40) : side === 2 ? x0 - off - w / 2 : x1 + off + w / 2, z = side === 0 ? z0 - off - d / 2 : side === 1 ? z1 + off + d / 2 : z0 - 10 + u * (z1 - z0 + 20), a = x - w / 2, b = z - d / 2; far.shade = 0.5 + R() * 0.5; far.box(a, 0, b, a + w, h, b + d, R() > 0.5 ? 'facade' : 'brick_dark', 'Y'); far.shade = 1; far.box(a - 0.2, h, b - 0.2, a + w + 0.2, h + 0.5, b + d + 0.2, 'concrete', 'Y');
     const rows = Math.floor((h - 7) / 3.1), S = side < 2 ? w : d, cols = Math.floor(S / 2.4); for (let r = 0; r < rows; r++) for (let k = 0; k < cols; k++) { const lit = R(), y = 7 + r * 3.1, s = (S - cols * 2.4) / 2 + k * 2.4 + 0.6, m = lit > 0.8 ? 'glow_win' : 'glass_dark'; far.shade = lit > 0.8 ? 0.4 + R() * 0.6 : 1; if (side === 0) far.box(a + s, y, b + d, a + s + 1.2, y + 1.5, b + d + 0.05, m, 'ZxXyY'); else if (side === 1) far.box(a + s, y, b - 0.05, a + s + 1.2, y + 1.5, b, m, 'zxXyY'); else if (side === 2) far.box(a + w, y, b + s, a + w + 0.05, y + 1.5, b + s + 1.2, m, 'XzZyY'); else far.box(a - 0.05, y, b + s, a, y + 1.5, b + s + 1.2, m, 'xzZyY'); far.shade = 1; }
   }
   if (port) beyond(far, R, map.bounds);
   const farF = new Geo();
-  if (map.theme === 'desert') {
-    for (let i = 0; i < 34; i++) { const t = i * 2.399, q = 62 + R() * 80, cx = Math.cos(t) * q, cz = Math.sin(t) * q, rx = 16 + R() * 26, rz = 10 + R() * 18, h = 2.5 + R() * 6, N = 12, M = 6, id = []; if (Math.abs(cx) - rx < x1 && Math.abs(cz) - rz < z1) continue; for (let m = 0; m <= M; m++) for (let n = 0; n <= N; n++) { const a = n / N * 6.2832, r = m / M, y = (0.5 + 0.5 * Math.cos(r * Math.PI)) * h - 0.05, s = 0.5 * Math.PI * Math.sin(r * Math.PI) * h; id.push(farF.v(cx + Math.cos(a) * rx * r, y, cz + Math.sin(a) * rz * r, Math.cos(a) * s / rx, 1, Math.sin(a) * s / rz, (cx + Math.cos(a) * rx * r) / 4, (cz + Math.sin(a) * rz * r) / 4, 'sand')); } for (let m = 0; m < M; m++) for (let n = 0; n < N; n++) { const a = m * (N + 1) + n, b = a + N + 1; farF.i.push(a, a + 1, b + 1, a, b + 1, b); } }
-    for (let i = 0; i < 26; i++) { const t = R() * 6.28, q = 58 + R() * 40, x = Math.cos(t) * q, z = Math.sin(t) * q, w = 5 + R() * 8, d = 5 + R() * 8, h = 6 + R() * 8; if (Math.abs(x) - w < x1 + 2 && Math.abs(z) - d < z1 + 2) continue; far.shade = 0.8 + R() * 0.2; far.box(x - w / 2, 0, z - d / 2, x + w / 2, h, z + d / 2, R() > 0.5 ? 'plaster' : 'mud', 'Y'); far.shade = 1; for (let k = 0; k < 5; k++) { const u = x - w / 2 + 0.6 + R() * (w - 1.8); far.box(u, h - 2.2, z - d / 2 - 0.05, u + 0.8, h - 1, z + d / 2 + 0.05, 'black', 'xXyY'); } }
+  if (map.theme === 'desert') {                                         // dunes and houses on all four sides, never inside the walls
+    const around = (rx, rz, off, i) => { const u = R() * 1.3 - 0.15, s = i % 4; return s < 2 ? [x0 + (x1 - x0) * u, s ? z1 + rz + off : z0 - rz - off] : [s === 2 ? x0 - rx - off : x1 + rx + off, z0 + (z1 - z0) * u]; };
+    for (let i = 0; i < 34; i++) { const rx = 16 + R() * 26, rz = 10 + R() * 18, h = 2.5 + R() * 6, N = 12, M = 6, id = [], [cx, cz] = around(rx, rz, 1 + R() * 70, i); for (let m = 0; m <= M; m++) for (let n = 0; n <= N; n++) { const a = n / N * 6.2832, r = m / M, y = (0.5 + 0.5 * Math.cos(r * Math.PI)) * h - 0.05, s = 0.5 * Math.PI * Math.sin(r * Math.PI) * h; id.push(farF.v(cx + Math.cos(a) * rx * r, y, cz + Math.sin(a) * rz * r, Math.cos(a) * s / rx, 1, Math.sin(a) * s / rz, (cx + Math.cos(a) * rx * r) / 4, (cz + Math.sin(a) * rz * r) / 4, 'sand')); } for (let m = 0; m < M; m++) for (let n = 0; n < N; n++) { const a = m * (N + 1) + n, b = a + N + 1; farF.i.push(a, a + 1, b + 1, a, b + 1, b); } }
+    for (let i = 0; i < 30; i++) { const w = 5 + R() * 8, d = 5 + R() * 8, h = 6 + R() * 8, [x, z] = around(w / 2, d / 2, 4 + R() * 34, i); far.shade = 0.8 + R() * 0.2; far.box(x - w / 2, 0, z - d / 2, x + w / 2, h, z + d / 2, R() > 0.5 ? 'plaster' : 'mud', 'Y'); far.shade = 1; for (let k = 0; k < 5; k++) { const u = x - w / 2 + 0.6 + R() * (w - 1.8); far.box(u, h - 2.2, z - d / 2 - 0.05, u + 0.8, h - 1, z + d / 2 + 0.05, 'black', 'xXyY'); } }
   }
 
   const add = (g, m, cast) => { if (g.empty) return; const o = new THREE.Mesh(g.build(), m); o.matrixAutoUpdate = false; if (cast) o.layers.enable(2); group.add(o); };

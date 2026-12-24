@@ -48,7 +48,7 @@ async function bake(id, job = null) {
     solid[id3(i, j, k)] = world.query(x - .02, y - .02, z - .02, x + .02, y + .02, z + .02, () => true) ? 1 : 0;
   }
   // directions (Fibonacci sphere)
-  const R = fine ? 128 : 56, dirs = [];
+  const R = fine ? (N > 4e5 ? 96 : 128) : 56, dirs = [];                 // big maps: fewer rays, or the hit tables need half a gigabyte
   for (let i = 0; i < R; i++) { const y = 1 - 2 * (i + 0.5) / R, r = Math.sqrt(1 - y * y), a = i * 2.399963; dirs.push([r * Math.cos(a), y, r * Math.sin(a)]); }
   const mats = [...new Set(world.boxes.map((b) => b.mat))], mi = new Map(mats.map((m, i) => [m, i + 1])), alb = [albedoOf(look.floor), ...mats.map((m) => albedoOf(SURF[m] ? m : 'concrete'))];
   const cellAt = (x, y, z) => id3(Math.max(0, Math.min(nx - 1, (x - x0) / C | 0)), Math.max(0, Math.min(ny - 1, y / C | 0)), Math.max(0, Math.min(nz - 1, (z - z0) / C | 0)));

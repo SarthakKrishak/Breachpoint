@@ -21,7 +21,7 @@ To run the game permanently, put it on a server near the players. Invite links u
 
 ### Render (free)
 
-New web service from this repository: region Singapore, build `npm ci --omit=dev`, start `npm start`, instance type Free, environment `NODE_VERSION=24`, health check path `/health`. It sleeps after 15 minutes without players and needs about a minute to wake. A new visitor downloads about 11 MB once for the first map, and a match sends each player about 4 KB per second, which counts towards the monthly bandwidth. The install step also compresses all files, so the small server does not have to.
+New web service from this repository: region Singapore, build `npm ci --omit=dev`, start `npm start`, instance type Free, environment `NODE_VERSION=24`, health check path `/health`. It sleeps after 15 minutes without players and needs about a minute to wake. A new visitor downloads about 13 MB once for the first map, and a match sends each player about 4 KB per second, which counts towards the monthly bandwidth. The install step also compresses all files, so the small server does not have to.
 
 A player who refreshes or drops out gets the same seat back; a bot covers it meanwhile. Friends can also join a running match. `node tools/partytest.js` tests all of this against a running server.
 
@@ -39,10 +39,15 @@ Every key, mouse button and the wheel can be changed under Controls, in the menu
 |---|---|---|---|
 | WASD | Move | F | Plant, defuse, reinforce, take a weapon |
 | Shift | Walk quietly | G | Breach charge |
-| C / Z | Crouch / prone | 3 / 4 / 5 / 6 | Frag / flashbang / smoke / fire |
-| Q / E | Lean (press once or hold, see Controls) | V | Melee |
+| C / Z | Crouch / prone | 3 | Knife (you run faster with it) |
+| 1 / 2 | Main weapon / sidearm | 4 / 5 / 6 / 7 | Frag / flashbang / smoke / fire |
+| Q / E | Lean (press once or hold, see Controls) | V | Quick strike |
 | Left / right mouse | Fire / aim | X | Fire mode |
 | R | Reload | B | Buy menu, or loadout without money (freeze time only) |
+
+## Bots
+
+Easy bots mostly run at you. The higher the level, the more they work as a team: they lean round corners, throw smoke, flashbangs and grenades that land where they should, wait for each other, split over two entrances or fake one site and go to the other. Defenders hold angles and gather before they retake. All numbers are in `BOT_LEVELS` (`shared/constants.js`), the plans in `shared/tactics.js`.
 
 ## Money
 
@@ -63,7 +68,7 @@ On a hosted server, set the environment variable `RANK_SECRET` to a long random 
 ## Test
 
 ```bash
-npm test                                    # bot matches on every map, rules, money, arena points, movement checks, network format, malformed traffic, how well bots shoot
+npm test                                    # bot matches on every map, rules, money, arena points, spawns that cannot see each other, bot tactics, movement checks, network format, malformed traffic, how well bots shoot
 node tools/peektest.mjs http://localhost:3000/   # leaning in Chrome, press once and hold, server must be running
 node tools/simtest.js elite arena           # another bot level or mode
 node tools/nettest.js 4 2v2                 # online test, server must be running
@@ -85,6 +90,7 @@ shared/   simulation, used by both the browser and the server
   constants.js  weapons, tuning, bot levels      maps.js      the four maps, as data
   sim.js        rounds, combat, objectives       physics.js   boxes, breakable panels, raycasts
   movement.js   movement and lean                bot.js nav.js  bots and pathfinding
+  tactics.js    what bots know about a map, and the plan of each side
   protocol.js   binary match updates             arena.js     Showdown spawns and weapon tables
   nade.js       grenade flight                   ranks.js     the eight arenas and their points
   zones.js      where smoke and fire spread      economy.js   prices and rewards

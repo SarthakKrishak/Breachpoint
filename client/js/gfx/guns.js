@@ -5,6 +5,7 @@ import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.j
 import { gunMat, vmGunMat, skinMat } from './core.js';
 import { OPTICS, opticFor } from '/shared/constants.js';
 import { EXTRA } from './arsenal.js';
+import { loft, occlusion, soften } from './bodies.js';
 
 // finishes: colour, metalness, roughness, grain (0 fine, 1 stippled, 2 brushed, 3 self-lit), and whether a skin covers it
 const F = (c, m, r, k = 0, p = 0) => ({ c, m, r, k, p });
@@ -37,16 +38,18 @@ function C(g, r, len, x, y, z, mat, seg = 18, r2 = r, open = false) {
   m.position.set(x, y, z);
   g.add(m); return m;
 }
-// Side profile [(z, y), ...] extruded symmetrically along X with bevelled edges.
-function P(g, pts, depth, mat, { x = 0, bevel = 0.0022, holes = [] } = {}) {
-  if (LOW) { bevel = 0; holes = []; }
+// A body along the barrel with a rounded cross section, see bodies.js
+function T(g, st, mat, x = 0) { const m = new THREE.Mesh(LOW ? loft(st, 1, 0) : loft(st), mat); m.position.x = x; g.add(m); return m; }
+// Side profile [(z, y), ...] extruded symmetrically along X with bevelled edges. round: how far the edges are rounded towards the sides
+function P(g, pts, depth, mat, { x = 0, bevel = 0.0022, holes = [], round = 0 } = {}) {
+  if (LOW) { bevel = 0; holes = []; round = 0; }
   const shape = new THREE.Shape(pts.map(([z, y]) => new THREE.Vector2(z, y)));
   for (const h of holes) shape.holes.push(new THREE.Path(h.map(([z, y]) => new THREE.Vector2(z, y))));
-  const d = Math.max(0.001, depth - bevel * 2);
-  const geo = new THREE.ExtrudeGeometry(shape, { depth: d, bevelEnabled: bevel > 0, bevelThickness: bevel, bevelSize: bevel * 0.8, bevelSegments: 2, curveSegments: 6 });
+  const th = Math.min(round || bevel, depth * 0.48), d = Math.max(0.001, depth - th * 2);
+  const geo = new THREE.ExtrudeGeometry(shape, { depth: d, bevelEnabled: bevel > 0, bevelThickness: th, bevelSize: bevel * 0.8, bevelSegments: round ? 5 : 2, curveSegments: 6 });
   // shape space (u, v, w) → (x = d/2 - w, y = v, z = u)
   geo.applyMatrix4(new THREE.Matrix4().set(0, 0, -1, d / 2, 0, 1, 0, 0, 1, 0, 0, 0, 0, 0, 0, 1));
-  geo.computeVertexNormals();
+  if (LOW) geo.computeVertexNormals(); else soften(geo);
   const m = new THREE.Mesh(geo, mat);
   m.position.x = x;
   g.add(m);
@@ -86,7 +89,7 @@ function triggerGroup(g, z = 0, y = -0.008) {
   P(g, [[z - 0.004, y], [z - 0.011, y - 0.022], [z - 0.003, y - 0.024], [z + 0.003, y - 0.004]], 0.006, MAT.steel, { bevel: 0.0008 });
 }
 function grip(g, z = 0.038, y = -0.008, mat = MAT.polymer, len = 0.115) {
-  P(g, [[z, y], [z + 0.037, y], [z + 0.037 + len * 0.3, y - len * 0.92], [z + 0.03 + len * 0.3, y - len * 1.02], [z + len * 0.25, y - len * 1.02], [z + 0.002, y - 0.025]], 0.032, mat, { bevel: 0.006 });
+  P(g, [[z, y], [z + 0.037, y], [z + 0.037 + len * 0.3, y - len * 0.92], [z + 0.03 + len * 0.3, y - len * 1.02], [z + len * 0.25, y - len * 1.02], [z + 0.002, y - 0.025]], 0.032, mat, { bevel: 0.006, round: 0.013 });
 }
 function stanag(len = 1) {
   const g = new THREE.Group();
@@ -220,13 +223,14 @@ function buildGunInner(id, opticId) {
     return { axisY: frontY + post - 0.0012, eyeZ: rearZ, eyeR: 0.015, magnified: false };
   };
 
-  if (EXTRA[id]) sight = EXTRA[id](g, U, { B, C, P, rr, rail, slots, pin, seam, vseam, disc, triggerGroup, grip, stanag, muzzleBrake, mountOptic, opticGroup, iron, MAT, low: LOW });
+  if (EXTRA[id]) sight = EXTRA[id](g, U, { B, C, P, T, rr, rail, slots, pin, seam, vseam, disc, triggerGroup, grip, stanag, muzzleBrake, mountOptic, opticGroup, iron, MAT, low: LOW });
   else if (id === 'rifle' || id === 'dmr') {
     const dmr = id === 'dmr';
     const furn = dmr ? MAT.tan : MAT.polymer;
     const hgEnd = dmr ? -0.56 : -0.46;
-    P(g, [[0.085, 0.03], [-0.13, 0.03], [-0.13, -0.032], [-0.062, -0.032], [-0.054, -0.008], [0.085, -0.008]], 0.05, MAT.alu);           // lower
-    P(g, [[0.09, 0.03], [0.09, 0.068], [0.072, 0.078], [-0.14, 0.078], [-0.146, 0.062], [-0.146, 0.03]], 0.052, MAT.alu);                // upper
+    P(g, [[0.085, 0.03], [-0.13, 0.03], [-0.13, -0.032], [-0.062, -0.032], [-0.054, -0.008], [0.085, -0.008]], 0.05, MAT.alu, { round: 0.006 });           // lower
+    T(g, [[0.09, 0.046, 0.026, 0.076, 0.016, 0.004], [0.066, 0.0515, 0.026, 0.0795, 0.0165, 0.004], [-0.146, 0.0515, 0.026, 0.0795, 0.0165, 0.004]], MAT.alu);      // upper
+    if (!LOW) { T(g, [[0.03, 0.02, 0.036, 0.062, 0.009, 0.009], [-0.004, 0.012, 0.036, 0.064, 0.006, 0.006]], MAT.alu, 0.024); P(g, [[-0.128, 0.032], [-0.128, 0.05], [-0.108, 0.06], [-0.08, 0.036], [-0.08, 0.032]], 0.054, MAT.alu, { bevel: 0.0015 }); B(g, 0.0545, 0.007, 0.012, 0, 0.0145, -0.118, MAT.alu, 0.003); }      // brass deflector, forge lines
     B(g, 0.003, 0.018, 0.06, 0.0265, 0.052, -0.035, MAT.rubber, 0.001);                                                                  // ejection port cover
     if (!LOW) { const bolt = new THREE.Group(); bolt.name = 'bolt'; B(bolt, 0.004, 0.014, 0.055, 0.0268, 0.052, -0.035, MAT.bright, 0.001); g.add(bolt); U.bolt = bolt; }
     C(g, 0.008, 0.03, 0.024, 0.058, 0.055, MAT.gunmetal, 12);                                                                           // forward assist
@@ -234,19 +238,20 @@ function buildGunInner(id, opticId) {
     rail(g, 0.078, -0.14, 0.085);
     triggerGroup(g); arControls(g);
     grip(g, 0.038, -0.008, furn); if (!LOW) { for (let k = 0; k < (dmr ? 4 : 3); k++) pin(g, 0.018, -0.16 - k * 0.1, 0.0325, 0.0028, MAT.steel); seam(g, 0.064, 0.0725, -0.152, hgEnd + 0.008, 0.0012); disc(g, 0, 0.012, 0.29, 0.007, 0.0475, MAT.steel); disc(g, 0, 0.012, 0.29, 0.0045, 0.049, MAT.rubber); B(g, 0.012, 0.007, 0.05, 0, dmr ? 0.02 : 0.024, 0.19, MAT.polymer, 0.002); }
-    P(g, rr(-0.146, 0.008, hgEnd, 0.088, 0.012), 0.064, dmr ? MAT.tan : MAT.alu, { holes: slots(-0.175, dmr ? 7 : 5, 0.054, 0.03, 0.048), bevel: 0.003 });  // M-LOK handguard
+    T(g, [[-0.146, 0.058, 0.006, 0.089, 0.018, 0.02], [-0.16, 0.0605, 0.004, 0.09, 0.019, 0.022], [hgEnd + 0.012, 0.0605, 0.004, 0.09, 0.019, 0.022], [hgEnd, 0.057, 0.007, 0.088, 0.018, 0.02]], dmr ? MAT.tan : MAT.alu);      // handguard
+    for (let k = 0; k < (LOW ? 0 : dmr ? 7 : 5); k++) { const z = -0.19 - k * 0.054; for (const s of [-1, 1]) { B(g, 0.0016, 0.0085, 0.034, s * 0.0298, 0.046, z, MAT.tube, 0.0008); const q = B(g, 0.0016, 0.0085, 0.034, s * 0.0242, 0.0102, z, MAT.tube, 0.0008); q.rotation.z = -s * 0.8; } }
     rail(g, 0.088, hgEnd, -0.146);
     C(g, dmr ? 0.0125 : 0.0105, dmr ? 0.2 : 0.16, 0, 0.045, hgEnd - (dmr ? 0.1 : 0.08), MAT.steel, 14);
     B(g, 0.024, 0.024, 0.02, 0, 0.045, hgEnd + 0.012, MAT.gunmetal, 0.003);                                                              // gas block
     muzzleBrake(g, 0.045, hgEnd - (dmr ? 0.225 : 0.19), dmr ? 0.017 : 0.015, dmr ? 0.065 : 0.055);
     C(g, 0.0165, 0.17, 0, 0.046, 0.175, MAT.alu, 16);                                                                                   // buffer tube
     if (dmr) {
-      P(g, [[0.16, 0.08], [0.33, 0.078], [0.346, 0.062], [0.346, -0.046], [0.31, -0.056], [0.26, -0.032], [0.2, 0.0], [0.16, 0.022]], 0.046, MAT.tan, { bevel: 0.006 });
+      P(g, [[0.16, 0.08], [0.33, 0.078], [0.346, 0.062], [0.346, -0.046], [0.31, -0.056], [0.26, -0.032], [0.2, 0.0], [0.16, 0.022]], 0.046, MAT.tan, { bevel: 0.006, round: 0.016 });
       B(g, 0.03, 0.02, 0.11, 0, 0.09, 0.27, MAT.tan, 0.006);                                                                           // cheek riser
       B(g, 0.048, 0.13, 0.014, 0, 0.012, 0.352, MAT.rubber, 0.005);
     } else {
       P(g, [[0.16, 0.072], [0.3, 0.072], [0.316, 0.06], [0.316, -0.04], [0.3, -0.05], [0.27, -0.034], [0.21, 0.008], [0.16, 0.026]], 0.045, MAT.polymer,
-        { holes: [[[0.225, 0.052], [0.285, 0.052], [0.285, 0.012], [0.25, 0.012]]], bevel: 0.005 });
+        { holes: [[[0.225, 0.045], [0.285, 0.045], [0.285, 0.006], [0.25, 0.006]]], bevel: 0.005, round: 0.015 });
       B(g, 0.047, 0.118, 0.013, 0, 0.012, 0.322, MAT.rubber, 0.004);
     }
     const mag = new THREE.Group(); mag.position.set(0, -0.03, -0.096);
@@ -258,12 +263,13 @@ function buildGunInner(id, opticId) {
     sight = mountOptic(opticGroup(g, U), optic, 0.087, -0.05);
     U.magAt = [0, -0.17, -0.1]; U.muzzle = hgEnd - (dmr ? 0.26 : 0.22); U.left = [0, 0.008, -0.25]; U.right = [0, -0.065, 0.075]; U.eject = [0.03, 0.052, -0.035];
   } else if (id === 'smg') {
-    P(g, [[0.07, 0.0], [0.07, 0.062], [0.052, 0.072], [-0.19, 0.072], [-0.205, 0.06], [-0.205, 0.0]], 0.052, MAT.alu);
+    T(g, [[0.074, 0.047, 0.0, 0.07, 0.017, 0.003], [0.055, 0.052, 0.0, 0.0735, 0.019, 0.003], [-0.205, 0.052, 0.0, 0.0735, 0.019, 0.003]], MAT.alu);
     P(g, [[0.075, 0.0], [-0.08, 0.0], [-0.08, -0.022], [0.075, -0.022]], 0.048, MAT.polymer, { bevel: 0.004 });
     rail(g, 0.072, -0.2, 0.07);
     triggerGroup(g, 0, -0.022); if (!LOW) { seam(g, 0.052, 0.0, 0.07, -0.2); B(g, 0.003, 0.018, 0.055, 0.0265, 0.044, -0.065, MAT.rubber, 0.001); const bolt = new THREE.Group(); bolt.name = 'bolt'; B(bolt, 0.004, 0.013, 0.05, 0.0268, 0.044, -0.065, MAT.bright, 0.001); g.add(bolt); U.bolt = bolt; B(g, 0.0535, 0.0055, 0.11, 0, 0.0555, -0.13, MAT.rubber, 0.001); B(g, 0.014, 0.009, 0.011, -0.032, 0.0555, -0.165, MAT.steel, 0.003); for (const z of [0.055, -0.185]) pin(g, 0.012, z, 0.026, 0.0036); pin(g, -0.011, -0.004, 0.024, 0.0024); pin(g, -0.011, 0.055, 0.024, 0.0034); for (const s of [-1, 1]) { disc(g, s * 0.0248, -0.009, 0.03, 0.006, 0.003, MAT.steel); B(g, 0.003, 0.006, 0.019, s * 0.0266, -0.007, 0.038, MAT.steel, 0.001, -0.3); } B(g, 0.0505, 0.006, 0.058, 0, -0.0225, -0.069, MAT.polymer, 0.002); C(g, 0.013, 0.012, 0, 0.055, 0.078, MAT.gunmetal, 14); C(g, 0.013, 0.012, 0, 0.012, 0.078, MAT.gunmetal, 14); }
     grip(g, 0.038, -0.022, MAT.polymer, 0.105);
-    P(g, rr(-0.205, 0.005, -0.33, 0.07, 0.01), 0.056, MAT.alu, { holes: slots(-0.225, 3, 0.04, 0.025, 0.042, 0.024), bevel: 0.003 });
+    T(g, [[-0.203, 0.055, 0.004, 0.073, 0.019, 0.02], [-0.216, 0.058, 0.0, 0.0745, 0.02, 0.022], [-0.318, 0.058, 0.0, 0.0745, 0.02, 0.022], [-0.332, 0.05, 0.007, 0.07, 0.018, 0.018]], MAT.polymer);
+    if (!LOW) for (let k = 0; k < 3; k++) for (const s of [-1, 1]) { B(g, 0.0016, 0.011, 0.024, s * 0.0287, 0.042, -0.238 - k * 0.036, MAT.tube, 0.0008); for (let j = 0; j < 2; j++) B(g, 0.0022, 0.0035, 0.09, s * 0.0288, 0.0245 - j * 0.0065, -0.268, MAT.polymer, 0.001); }
     C(g, 0.0095, 0.05, 0, 0.04, -0.35, MAT.steel, 12);
     C(g, 0.013, 0.045, 0, 0.04, -0.395, MAT.steel, 14);
     for (let k = 0; k < 4; k++) B(g, 0.027, 0.004, 0.02, 0, 0.04 + (k % 2 ? 0.01 : -0.01), -0.4, MAT.rubber, 0);
@@ -278,36 +284,36 @@ function buildGunInner(id, opticId) {
     sight = mountOptic(opticGroup(g, U), optic, 0.081, -0.07);
     U.magAt = [0, -0.17, -0.07]; U.muzzle = -0.42; U.left = [0, 0.005, -0.25]; U.right = [0, -0.078, 0.07]; U.eject = [0.03, 0.045, -0.06];
   } else if (id === 'shotgun') {
-    P(g, [[0.07, -0.006], [0.07, 0.055], [0.052, 0.066], [-0.17, 0.066], [-0.182, 0.054], [-0.182, -0.006]], 0.052, MAT.gunmetal);
+    T(g, [[0.074, 0.036, -0.004, 0.045, 0.014, 0.008], [0.056, 0.046, -0.006, 0.061, 0.017, 0.008], [0.03, 0.0515, -0.006, 0.0665, 0.02, 0.008], [-0.165, 0.0515, -0.006, 0.0665, 0.02, 0.008], [-0.184, 0.045, -0.004, 0.062, 0.02, 0.01]], MAT.gunmetal);
     triggerGroup(g, 0, -0.006); if (!LOW) { B(g, 0.003, 0.022, 0.075, 0.0265, 0.04, -0.075, MAT.rubber, 0.002); B(g, 0.004, 0.017, 0.06, 0.0266, 0.04, -0.078, MAT.bright, 0.002); B(g, 0.03, 0.003, 0.085, 0, -0.0072, -0.085, MAT.rubber, 0.001); for (const [y, z] of [[0.004, 0.045], [0.004, -0.03], [0.052, 0.03]]) pin(g, y, z, 0.026, 0.0032); pin(g, -0.001, 0.022, 0.026, 0.0045, MAT.gunmetal); seam(g, 0.052, 0.014, 0.068, -0.03, 0.001); B(g, 0.003, 0.046, 0.12, -0.0275, 0.028, -0.085, MAT.gunmetal, 0.001); for (let k = 0; k < 5; k++) { const z = -0.035 - k * 0.0245, s = new THREE.Mesh(new THREE.CylinderGeometry(0.0098, 0.0098, 0.043, 14), F(0xa3231a, 0, 0.5)), c = new THREE.Mesh(new THREE.CylinderGeometry(0.0103, 0.0103, 0.012, 14), MAT.brass); s.position.set(-0.0385, 0.034, z); c.position.set(-0.0385, 0.0095, z); g.add(s, c); } B(g, 0.021, 0.012, 0.124, -0.0375, 0.027, -0.084, MAT.polymer, 0.003); }
-    P(g, [[0.07, 0.05], [0.11, 0.03], [0.31, 0.026], [0.34, 0.014], [0.34, -0.072], [0.3, -0.078], [0.16, -0.03], [0.118, -0.122], [0.078, -0.122], [0.042, -0.006], [0.07, -0.006]], 0.044, MAT.polymer, { bevel: 0.006 });
+    P(g, [[0.07, 0.05], [0.11, 0.03], [0.31, 0.026], [0.34, 0.014], [0.34, -0.072], [0.3, -0.078], [0.16, -0.03], [0.118, -0.122], [0.078, -0.122], [0.042, -0.006], [0.07, -0.006]], 0.044, MAT.polymer, { bevel: 0.006, round: 0.017 });
     B(g, 0.046, 0.13, 0.014, 0, -0.01, 0.346, MAT.rubber, 0.004);
     C(g, 0.0125, 0.54, 0, 0.044, -0.45, MAT.steel, 16);
     C(g, 0.0115, 0.44, 0, 0.012, -0.4, MAT.steel, 14);
     C(g, 0.013, 0.02, 0, 0.012, -0.625, MAT.gunmetal, 14);
     B(g, 0.03, 0.026, 0.02, 0, 0.03, -0.66, MAT.gunmetal, 0.004);                                                                       // barrel clamp
     const pump = new THREE.Group(); pump.position.set(0, 0, 0);
-    P(pump, [[-0.3, -0.014], [-0.48, -0.014], [-0.49, -0.002], [-0.49, 0.03], [-0.48, 0.04], [-0.3, 0.04], [-0.29, 0.03], [-0.29, -0.002]], 0.058, MAT.polymer, { bevel: 0.006 });
-    for (let k = 0; k < 6; k++) B(pump, 0.06, 0.004, 0.006, 0, -0.012, -0.32 - k * 0.028, MAT.rubber, 0);
+    P(pump, [[-0.3, -0.014], [-0.48, -0.014], [-0.49, -0.002], [-0.49, 0.03], [-0.48, 0.04], [-0.3, 0.04], [-0.29, 0.03], [-0.29, -0.002]], 0.05, MAT.polymer, { bevel: 0.006, round: 0.018 });
+    if (!LOW) for (let k = 0; k < 8; k++) T(pump, [[-0.315 - k * 0.021, 0.0535, -0.0205, 0.036, 0.016, 0.02], [-0.326 - k * 0.021, 0.0535, -0.0205, 0.036, 0.016, 0.02]], MAT.polymer);
     g.add(pump); U.pump = pump; pump.name = 'pump';
     const bead = new THREE.Mesh(new THREE.SphereGeometry(0.0038, 10, 8), MAT.brass); bead.position.set(0, 0.0605, -0.705); g.add(bead);
     if (optic.kind === 'iron') sight = iron(-0.705, 0.058, 0.04, 0.066, 0.017);
     else { rail(g, 0.066, -0.15, 0.05); sight = mountOptic(opticGroup(g, U), optic, 0.075, -0.05); }
     U.port = [0, -0.02, -0.07]; U.muzzle = -0.72; U.left = [0, -0.014, -0.35]; U.right = [0, -0.08, 0.075]; U.eject = [0.03, 0.04, -0.06];
   } else if (id === 'lmg') {
-    P(g, [[0.1, -0.02], [0.1, 0.08], [0.082, 0.096], [-0.2, 0.096], [-0.222, 0.072], [-0.222, -0.02]], 0.075, MAT.alu, { bevel: 0.004 });
-    B(g, 0.07, 0.012, 0.25, 0, 0.1, -0.06, MAT.alu, 0.003);                                                                             // feed cover
+    T(g, [[0.104, 0.062, -0.016, 0.07, 0.014, 0.008], [0.09, 0.0735, -0.02, 0.078, 0.012, 0.008], [-0.222, 0.0735, -0.02, 0.078, 0.008, 0.008]], MAT.gunmetal);
+    T(g, [[0.088, 0.05, 0.066, 0.09, 0.012, 0.003], [0.066, 0.066, 0.066, 0.104, 0.016, 0.003], [-0.11, 0.071, 0.066, 0.106, 0.014, 0.003], [-0.175, 0.071, 0.066, 0.104, 0.014, 0.003], [-0.2, 0.058, 0.066, 0.094, 0.012, 0.003]], MAT.gunmetal); if (!LOW) { for (const s of [-1, 1]) { T(g, [[0.03, 0.004, 0.076, 0.094, 0.002, 0.002], [-0.09, 0.004, 0.076, 0.094, 0.002, 0.002]], MAT.gunmetal, s * 0.0352); B(g, 0.007, 0.014, 0.022, s * 0.034, 0.082, 0.062, MAT.steel, 0.002); } C(g, 0.005, 0.076, 0, 0.078, -0.2, MAT.steel, 12).rotation.set(0, 0, Math.PI / 2); for (const s of [-1, 1]) B(g, 0.0024, 0.006, 0.28, s * 0.0316, 0.012, -0.06, MAT.gunmetal, 0.001); }                                                                             // feed cover
     rail(g, 0.106, -0.18, 0.05);
-    triggerGroup(g, 0, -0.02); if (!LOW) { seam(g, 0.075, 0.077, 0.098, -0.218); for (const [y, z] of [[0.0, 0.075], [0.0, -0.02], [0.0, -0.2], [0.06, 0.082], [0.06, -0.2]]) pin(g, y, z, 0.0375, 0.004); B(g, 0.004, 0.03, 0.09, -0.0385, 0.055, -0.08, MAT.rubber, 0.002); for (let k = 0; k < 6; k++) { const c = C(g, 0.0046, 0.04, -0.042 - k * 0.0015, 0.062 - k * 0.0105, -0.08, MAT.brass, 8); c.rotation.set(0, 0, 0); c.rotation.x = Math.PI / 2; } B(g, 0.0765, 0.01, 0.16, 0, 0.025, 0.005, MAT.gunmetal, 0.002); B(g, 0.02, 0.012, 0.014, 0.046, 0.055, 0.02, MAT.steel, 0.003); B(g, 0.077, 0.006, 0.012, 0, 0.098, 0.05, MAT.steel, 0.002); disc(g, -0.039, 0.0, 0.035, 0.008, 0.004, MAT.steel); B(g, 0.004, 0.007, 0.024, -0.0415, 0.003, 0.045, MAT.steel, 0.001, -0.3); }
+    triggerGroup(g, 0, -0.02); if (!LOW) { seam(g, 0.0735, 0.066, 0.07, -0.218); for (const [y, z] of [[0.0, 0.075], [0.0, -0.02], [0.0, -0.2], [0.06, 0.082], [0.06, -0.2]]) pin(g, y, z, 0.0375, 0.004); B(g, 0.004, 0.03, 0.09, -0.0385, 0.055, -0.08, MAT.rubber, 0.002); for (let k = 0; k < 6; k++) { const c = C(g, 0.0046, 0.04, -0.042 - k * 0.0015, 0.062 - k * 0.0105, -0.08, MAT.brass, 8); c.rotation.set(0, 0, 0); c.rotation.x = Math.PI / 2; } B(g, 0.0765, 0.01, 0.16, 0, 0.025, 0.005, MAT.gunmetal, 0.002); B(g, 0.02, 0.012, 0.014, 0.046, 0.055, 0.02, MAT.steel, 0.003); B(g, 0.077, 0.006, 0.012, 0, 0.098, 0.05, MAT.steel, 0.002); disc(g, -0.039, 0.0, 0.035, 0.008, 0.004, MAT.steel); B(g, 0.004, 0.007, 0.024, -0.0415, 0.003, 0.045, MAT.steel, 0.001, -0.3); }
     grip(g, 0.045, -0.02, MAT.polymer, 0.11);
-    P(g, rr(-0.222, 0.0, -0.43, 0.08, 0.012), 0.07, MAT.alu, { holes: slots(-0.25, 3, 0.055, 0.025, 0.05, 0.035), bevel: 0.003 });
+    T(g, [[-0.222, 0.056, -0.002, 0.08, 0.02, 0.022], [-0.24, 0.0625, -0.006, 0.083, 0.022, 0.026], [-0.41, 0.0625, -0.006, 0.083, 0.022, 0.026], [-0.43, 0.055, 0.002, 0.078, 0.02, 0.022]], MAT.polymer); if (!LOW) for (let k = 0; k < 3; k++) for (const s of [-1, 1]) { B(g, 0.0016, 0.012, 0.036, s * 0.0309, 0.046, -0.265 - k * 0.055, MAT.tube, 0.0008); B(g, 0.0022, 0.0036, 0.15, s * 0.0308, 0.028 - k * 0.007, -0.325, MAT.polymer, 0.001); }
     C(g, 0.0145, 0.27, 0, 0.042, -0.565, MAT.steel, 16);
     muzzleBrake(g, 0.042, -0.725, 0.018, 0.06);
     P(g, [[-0.25, 0.096], [-0.25, 0.135], [-0.385, 0.135], [-0.385, 0.096], [-0.37, 0.096], [-0.37, 0.12], [-0.265, 0.12], [-0.265, 0.096]], 0.016, MAT.alu, { bevel: 0.002 });  // carry handle
     C(g, 0.006, 0.26, -0.022, 0.0, -0.45, MAT.gunmetal, 8);                                                                             // folded bipod
     C(g, 0.006, 0.26, 0.022, 0.0, -0.45, MAT.gunmetal, 8);
     C(g, 0.017, 0.17, 0, 0.05, 0.185, MAT.alu, 16);
-    P(g, [[0.18, 0.08], [0.32, 0.08], [0.336, 0.064], [0.336, -0.05], [0.31, -0.06], [0.26, -0.03], [0.2, 0.012], [0.18, 0.03]], 0.05, MAT.polymer, { bevel: 0.006 });
+    P(g, [[0.18, 0.08], [0.32, 0.08], [0.336, 0.064], [0.336, -0.05], [0.31, -0.06], [0.26, -0.03], [0.2, 0.012], [0.18, 0.03]], 0.05, MAT.polymer, { bevel: 0.006, round: 0.018 });
     B(g, 0.052, 0.14, 0.014, 0, 0.012, 0.343, MAT.rubber, 0.004);
     const mag = new THREE.Group(); mag.position.set(-0.035, -0.08, -0.08);
     B(mag, 0.085, 0.12, 0.14, 0, -0.03, 0, MAT.cloth, 0.018);                                                                           // soft ammo pouch
@@ -319,7 +325,7 @@ function buildGunInner(id, opticId) {
   } else if (id === 'sniper') {
     P(g, [[-0.36, 0.0], [-0.36, 0.046], [0.06, 0.046], [0.1, 0.038], [0.38, 0.046], [0.4, 0.032], [0.4, -0.085], [0.37, -0.095], [0.25, -0.042], [0.16, -0.034],
       [0.125, -0.135], [0.085, -0.135], [0.052, -0.022], [-0.06, -0.022], [-0.36, 0.0]], 0.056, MAT.od,
-    { holes: [[[0.095, -0.03], [0.14, -0.03], [0.115, -0.11], [0.098, -0.11]]], bevel: 0.006 });
+    { holes: [[[0.095, -0.03], [0.14, -0.03], [0.115, -0.11], [0.098, -0.11]]], bevel: 0.006, round: 0.019 });
     B(g, 0.032, 0.024, 0.12, 0, 0.06, 0.29, MAT.od, 0.008);                                                                              // cheek piece
     B(g, 0.054, 0.15, 0.016, 0, -0.022, 0.405, MAT.rubber, 0.005);
     C(g, 0.022, 0.2, 0, 0.048, -0.01, MAT.gunmetal, 20);                                                                                // receiver
@@ -344,7 +350,7 @@ function buildGunInner(id, opticId) {
     P(g, [[0.012, -0.008], [0.042, -0.008], [0.072, -0.11], [0.066, -0.124], [0.03, -0.124], [0.01, -0.03]], 0.03, MAT.polymer, { bevel: 0.005 });
     B(g, 0.031, 0.012, 0.042, 0, -0.127, 0.049, MAT.polymer, 0.003, -0.28);
     const slide = new THREE.Group();
-    P(slide, [[0.042, 0.012], [0.042, 0.04], [0.034, 0.046], [-0.128, 0.046], [-0.135, 0.039], [-0.135, 0.012]], 0.028, MAT.gunmetal, { bevel: 0.002 });
+    P(slide, [[0.042, 0.012], [0.042, 0.04], [0.034, 0.046], [-0.128, 0.046], [-0.135, 0.039], [-0.135, 0.012]], 0.028, MAT.gunmetal, { bevel: 0.002, round: 0.005 });
     for (let k = 0; k < 7; k++) B(slide, 0.0295, 0.022, 0.0025, 0, 0.03, 0.03 - k * 0.006, MAT.rubber, 0);
     B(slide, 0.003, 0.012, 0.03, 0.0142, 0.035, -0.04, MAT.rubber, 0);
     C(slide, 0.006, 0.012, 0, 0.03, -0.136, MAT.steel, 10);
@@ -360,29 +366,36 @@ function buildGunInner(id, opticId) {
 
 // ───────────────────────── merge each group into one mesh
 const lin = new THREE.Color(), _m = new THREE.Matrix4();
-function mergeGroup(g, mat) {
+function mergeGroup(g, mat, fine) {
   const list = g.children.filter((c) => c.isMesh), inv = new THREE.Matrix4();
   const parts = list.map((m) => { m.updateMatrix(); const q = m.geometry.index ? m.geometry : null, geo = q || m.geometry; return { geo, m: _m.copy(m.matrix).clone(), mat: m.material }; });
   let nv = 0, ni = 0; for (const p of parts) { nv += p.geo.attributes.position.count; ni += p.geo.index ? p.geo.index.count : p.geo.attributes.position.count; }
-  const P = new Float32Array(nv * 3), N = new Int8Array(nv * 3), T = new Uint8Array(nv * 4), R = new Uint8Array(nv * 2), I = nv > 65535 ? new Uint32Array(ni) : new Uint16Array(ni), v = new THREE.Vector3(), nm = new THREE.Matrix3(); let o = 0, q = 0;
+  const P = new Float32Array(nv * 3), N = new Int8Array(nv * 3), T = new Uint8Array(nv * 4), R = new Uint8Array(nv * 2), I = nv > 65535 ? new Uint32Array(ni) : new Uint16Array(ni), Q = fine && new Float32Array(nv * 3), nm = new THREE.Matrix3(); let o = 0, q = 0;
   for (const { geo, m, mat: f } of parts) {
     const p = geo.attributes.position, n = geo.attributes.normal; nm.getNormalMatrix(m); lin.set(f.c); const c = [lin.r, lin.g, lin.b].map((x) => Math.sqrt(x) * 255);
-    for (let i = 0; i < p.count; i++) { v.fromBufferAttribute(p, i).applyMatrix4(m).toArray(P, (o + i) * 3); v.fromBufferAttribute(n, i).applyMatrix3(nm).normalize(); N[(o + i) * 3] = v.x * 127; N[(o + i) * 3 + 1] = v.y * 127; N[(o + i) * 3 + 2] = v.z * 127; T.set([c[0], c[1], c[2], f.k + (f.p && !g.userData.plain ? 8 : 0)], (o + i) * 4); R[(o + i) * 2] = f.m * 255; R[(o + i) * 2 + 1] = f.r * 255; }
-    if (geo.index) for (let i = 0; i < geo.index.count; i++) I[q++] = o + geo.index.getX(i); else for (let i = 0; i < p.count; i++) I[q++] = o + i;
+    const X = p.array, Y = n.array, e = m.elements, r = nm.elements, w = g.matrixWorld.elements, ky = f.k + (f.p && !g.userData.plain ? 8 : 0), mt = f.m * 255, rg = f.r * 255, k0 = Y instanceof Int8Array ? 1 / 127 : 1;      // plain numbers: this runs for tens of thousands of points
+    for (let i = 0, a = 0, b = o * 3, t = o * 4, u = o * 2; i < p.count; i++, a += 3, b += 3, t += 4, u += 2) {
+      const x = X[a], y = X[a + 1], z = X[a + 2], px = P[b] = e[0] * x + e[4] * y + e[8] * z + e[12], py = P[b + 1] = e[1] * x + e[5] * y + e[9] * z + e[13], pz = P[b + 2] = e[2] * x + e[6] * y + e[10] * z + e[14];
+      if (Q) { Q[b] = w[0] * px + w[4] * py + w[8] * pz + w[12]; Q[b + 1] = w[1] * px + w[5] * py + w[9] * pz + w[13]; Q[b + 2] = w[2] * px + w[6] * py + w[10] * pz + w[14]; }
+      const nx = Y[a] * k0, ny = Y[a + 1] * k0, nz = Y[a + 2] * k0, qx = r[0] * nx + r[3] * ny + r[6] * nz, qy = r[1] * nx + r[4] * ny + r[7] * nz, qz = r[2] * nx + r[5] * ny + r[8] * nz, l = 127 / (Math.sqrt(qx * qx + qy * qy + qz * qz) || 1); N[b] = qx * l; N[b + 1] = qy * l; N[b + 2] = qz * l;
+      T[t] = c[0]; T[t + 1] = c[1]; T[t + 2] = c[2]; T[t + 3] = ky; R[u] = mt; R[u + 1] = rg;
+    }
+    if (geo.index) for (let i = 0, J = geo.index.array; i < J.length; i++) I[q++] = o + J[i]; else for (let i = 0; i < p.count; i++) I[q++] = o + i;
     o += p.count;
   }
   for (const m of list) g.remove(m); if (!nv) return; void inv;
-  const G = new THREE.BufferGeometry(); G.setAttribute('position', new THREE.BufferAttribute(P, 3)); G.setAttribute('normal', new THREE.BufferAttribute(N, 3, true)); G.setAttribute('tint', new THREE.BufferAttribute(T, 4, true)); G.setAttribute('mr', new THREE.BufferAttribute(R, 2, true)); G.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(nv * 2), 2)); G.setIndex(new THREE.BufferAttribute(I, 1)); G.computeBoundingSphere();
+  const G = new THREE.BufferGeometry(); G.setAttribute('position', new THREE.BufferAttribute(P, 3)); G.setAttribute('normal', new THREE.BufferAttribute(N, 3, true)); G.setAttribute('tint', new THREE.BufferAttribute(T, 4, true)); G.setAttribute('mr', new THREE.BufferAttribute(R, 2, true)); G.setIndex(new THREE.BufferAttribute(I, 1)); G.computeBoundingSphere();
+  if (fine) { fine.push({ P: Q.slice(), I }); for (let i = 0; i < Q.length; i += 3) Q[i] += 10; G.setAttribute('rest', new THREE.BufferAttribute(Q, 3)); }      // where the point is on the whole gun; + 10 marks it as a gun
   const mesh = new THREE.Mesh(G, mat); mesh.userData.shared = true; g.add(mesh);
 }
-export function mergeModel(root, mat = gunMat) { const gs = []; root.traverse((o) => { if (!o.isMesh) gs.push(o); }); gs.forEach((g) => mergeGroup(g, mat)); return root; }
+export function mergeModel(root, mat = gunMat, joints = false) { const gs = [], fine = joints ? [] : null; root.traverse((o) => { if (!o.isMesh) gs.push(o); }); root.updateMatrixWorld(true); gs.forEach((g) => mergeGroup(g, mat, fine)); if (fine) root.userData.joints = occlusion(fine); return root; }
 
 const cache = new Map();
 export const PARTS = ['mag', 'pump', 'bolt', 'slide', 'cyl', 'pin', 'lever', 'led'];
 // low: cheap version for other players and tables; otherwise the first-person version
 export function gunMesh(id, opticId, low = false, skin = null) {
   const optic = low ? null : opticId, key = id + '|' + (optic || '') + '|' + low;
-  if (!cache.has(key)) { const m = mergeModel(buildGun(id, optic, { low }), low ? gunMat : vmGunMat); cache.set(key, [m, m.userData]); m.userData = {}; }      // clone() would serialise userData
+  if (!cache.has(key)) { const m = mergeModel(buildGun(id, optic, { low }), low ? gunMat : vmGunMat, !low); cache.set(key, [m, m.userData]); m.userData = {}; }      // clone() would serialise userData
   const [src, info] = cache.get(key), g = src.clone(), U = { ...info }; for (const k of PARTS) if (U[k]) U[k] = g.getObjectByName(k); if (skin && !info.item) { const m = skinMat(skin, !low); g.traverse((o) => { if (o.isMesh) o.material = m; }); } g.userData = U; return g;
 }
 // full detail, but lit as part of the world: thrown grenades and the planted device

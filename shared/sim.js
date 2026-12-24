@@ -1,7 +1,7 @@
 // Authoritative match simulation. Runs in the browser (vs bots) and on the server (online).
 import {
   DT, PLAYER, PHASE, isFrozen, TIMING, LIMITS, WEAPONS, PRIMARIES, SIDEARMS, ARENA_WEAPONS, PANEL, BREACH, DEVICE, MELEE, BOT_NAMES,
-  ZONES, MAT_PEN, PEN_DEFAULT, NADES, NADE_SLOTS, NADE_IDS, SLOTS, held, spreadOffset, shotSpread,
+  ZONES, MAT_PEN, PEN_DEFAULT, NADES, NADE_SLOTS, NADE_IDS, SLOTS, KNIFE, ITEMS, held, spreadOffset, shotSpread,
 } from './constants.js';
 import { MAPS } from './maps.js';
 import { World, raySphere, forward, rightVec, wrapAngle } from './physics.js';
@@ -9,6 +9,7 @@ import { stepMovement, eyePos, stanceFromHeight } from './movement.js';
 import { NavGrid } from './nav.js';
 import { BotBrain } from './bot.js';
 import { nadeLaunch, stepNade } from './nade.js';
+import { think } from './tactics.js';
 import { SMOKE, FIRE, smokeCells, smokeFront, fireCells } from './zones.js';
 import { MONEY, VEST, KIT_TIME, startMoney, bounty, bare, spent, trade } from './economy.js';
 import { SKINS } from './skins.js';
@@ -16,7 +17,7 @@ import { tableBoxes, tableSlots, arenaSpawn, lookSlot, PICK_RANGE } from './aren
 
 // What a person's own movement may add up to. PACE is the fastest anybody runs plus a margin and SLACK what can be ahead of it. Only a gap in
 // the connection gives more, for the time nothing was heard (at most STALL seconds), so nobody can stand still and save up for a leap.
-const PACE = PLAYER.runSpeed * Math.max(...Object.values(WEAPONS).map((w) => w.speedMult)) * 1.15, SLACK = PACE * 0.4, STALL = 1.5;
+const PACE = PLAYER.runSpeed * Math.max(...Object.values(WEAPONS).map((w) => w.speedMult)) * 1.15, KNIFE_PACE = PLAYER.runSpeed * ITEMS.knife.speedMult * 1.15, SLACK = PACE * 0.4, STALL = 1.5;
 const RISE = PLAYER.jumpVel ** 2 / (2 * PLAYER.gravity) + PLAYER.vaultMax + 0.2, AIRTIME = 2.5;
 const HISTORY = 40;
 
@@ -26,7 +27,7 @@ const r3 = (v) => Math.round(v * 1000) / 1000;
 function emptyInput() {
   return {
     mx: 0, mz: 0, walk: false, crouch: false, prone: false, jump: false, ads: false,
-    fire: false, fireSeq: 0, reload: false, interact: false, gadgetSeq: 0, meleeSeq: 0, cookSeq: 0, throwSeq: 0,
+    fire: false, fireSeq: 0, reload: false, interact: false, gadgetSeq: 0, meleeSeq: 0, stabSeq: 0, mv: 0, cookSeq: 0, throwSeq: 0,
     slot: 0, lean: 0, pick: null,
   };
 }
@@ -89,7 +90,7 @@ export class Sim {
       x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, onGround: true, crouch: 0, prone: 0, height: PLAYER.height,
       yaw: 0, pitch: 0, lean: 0,
       input: emptyInput(),
-      lastFireSeq: 0, lastGadgetSeq: 0, lastMeleeSeq: 0, lastCookSeq: 0, lastThrowSeq: 0, lastInteract: false,
+      lastFireSeq: 0, lastGadgetSeq: 0, lastMeleeSeq: 0, lastStabSeq: 0, lastCookSeq: 0, lastThrowSeq: 0, lastInteract: false,
       shots: [], shotNo: 0, ads: 0, bag: bare().bag, nadeNext: 0, cook: 0, letGo: false, nadeAim: null,
       loadout: { primary: 'rifle', sidearm: 'pistol' }, lastGun: 0, money: 0, vest: 0, kit: false, had: null,
       slot: 0, weapons: [], reloadEnd: 0, nextFire: 0, switchEnd: 0, bloom: 0,
@@ -152,7 +153,7 @@ export class Sim {
     p.name = p.name + ' [BOT]';
     p.brain = new BotBrain(this, p, this.opts.botLevel);
     p.input = emptyInput();
-    p.lastFireSeq = p.lastGadgetSeq = p.lastMeleeSeq = p.lastCookSeq = p.lastThrowSeq = 0;
+    p.lastFireSeq = p.lastGadgetSeq = p.lastMeleeSeq = p.lastStabSeq = p.lastCookSeq = p.lastThrowSeq = 0;
     p.input.slot = p.slot > 1 && !p.cook ? p.lastGun : p.slot; p.letGo = !!p.cook;
     p.shots.length = 0; p.vault = null;
     if (!this._claims) this._claims = new Set();
@@ -166,7 +167,7 @@ export class Sim {
     if (!p || !p.isBot) return false;
     p.isBot = false; p.brain = null; p.name = name; p.arena = arena; this.setSkins(p, skins);
     p.input = { ...emptyInput(), slot: p.slot };
-    p.lastFireSeq = p.lastGadgetSeq = p.lastMeleeSeq = p.lastCookSeq = p.lastThrowSeq = 0; p.letGo = !!p.cook; p.nadeAim = null;
+    p.lastFireSeq = p.lastGadgetSeq = p.lastMeleeSeq = p.lastStabSeq = p.lastCookSeq = p.lastThrowSeq = 0; p.letGo = !!p.cook; p.nadeAim = null;
     p.shots.length = 0; p.shotNo = 0; p.act = null; p.vault = null; p.lastInteract = false;
     this.landed(p); p.tpAck = -1;
     if (fresh) p.kills = p.deaths = p.score = 0;
@@ -193,8 +194,8 @@ export class Sim {
   setInput(id, inp) {
     const p = this.players.get(id);
     if (!p || p.isBot) return;
-    const I = p.input, now = this.clock(), gap = Math.max(0, now - p.heardAt), gain = Math.min(STALL, gap) * PACE; p.heardAt = now;
-    p.reach = Math.min(p.reach + gain, Math.max(SLACK, p.reach - gain, gain)); p.airT += p.onGround ? 0 : Math.min(gap, 0.25);
+    const I = p.input, now = this.clock(), gap = Math.max(0, now - p.heardAt), pace = I.slot === KNIFE || p.slot === KNIFE || inp.slot === KNIFE ? KNIFE_PACE : PACE, gain = Math.min(STALL, gap) * pace; p.heardAt = now;
+    p.reach = Math.min(p.reach + gain, Math.max(pace * 0.4, p.reach - gain, gain)); p.airT += p.onGround ? 0 : Math.min(gap, 0.25);
     const num = (v, m) => (typeof v === 'number' ? Math.max(-m, Math.min(m, v)) || 0 : 0);
     I.mx = num(inp.mx, 1); I.mz = num(inp.mz, 1);
     I.walk = !!inp.walk; I.crouch = !!inp.crouch; I.prone = !!inp.prone; I.jump = !!inp.jump; I.ads = !!inp.ads;
@@ -202,6 +203,8 @@ export class Sim {
     if (typeof inp.fireSeq === 'number') I.fireSeq = inp.fireSeq;
     if (typeof inp.gadgetSeq === 'number') I.gadgetSeq = inp.gadgetSeq;
     if (typeof inp.meleeSeq === 'number') I.meleeSeq = inp.meleeSeq;
+    if (typeof inp.stabSeq === 'number') I.stabSeq = inp.stabSeq;
+    if (typeof inp.mv === 'number') I.mv = inp.mv | 0;
     if (typeof inp.cookSeq === 'number') I.cookSeq = inp.cookSeq;
     if (typeof inp.throwSeq === 'number') I.throwSeq = inp.throwSeq;
     // every shot carries the exact aim at the moment the trigger broke: [number, yaw, pitch, viewTick]. The number decides where in the
@@ -296,6 +299,7 @@ export class Sim {
       this.nextRoundOrEnd();
     }
 
+    if (!this.training && this.who((p) => p.isBot)) think(this);
     for (const id of this.order) {
       const p = this.players.get(id);
       if (!p.alive) continue;
@@ -479,8 +483,8 @@ export class Sim {
     for (const p of this.players.values()) this.pay(p, p.team === team ? (device ? MONEY.winDevice : MONEY.win) : lost + (planted ? MONEY.plantLost : 0));
   }
 
-  // what a player holds: a gun, or a grenade in slots 2 to 5
-  inHand(p) { return p.act?.type === 'plant' ? 'device' : NADE_SLOTS[p.slot] || p.weapons[p.slot]?.id || 'pistol'; }
+  // what a player holds: a gun, the knife, or a grenade in slots 2 to 5
+  inHand(p) { return p.act?.type === 'plant' ? 'device' : p.slot === KNIFE ? 'knife' : NADE_SLOTS[p.slot] || p.weapons[p.slot]?.id || 'pistol'; }
   fresh(id) { const w = WEAPONS[id]; return { id, mag: w.mag, reserve: w.reserve }; }
 
   giveWeapons(p) {
@@ -636,9 +640,9 @@ export class Sim {
   updateWeapon(p) {
     const I = p.input, t = this.time;
     // weapon switch (also covers an empty hand in arena mode). With the pin pulled there is no way back.
-    const nade = NADE_SLOTS[I.slot], can = nade ? p.bag[nade] > 0 : !!p.weapons[I.slot];
+    const nade = NADE_SLOTS[I.slot], can = nade ? p.bag[nade] > 0 : I.slot === KNIFE || !!p.weapons[I.slot];
     if (NADE_SLOTS[p.slot] && !p.cook && p.bag[NADE_SLOTS[p.slot]] <= 0 && t >= p.switchEnd && !can) I.slot = p.lastGun;      // thrown: back to the gun
-    if (I.slot !== p.slot && !p.cook && (NADE_SLOTS[I.slot] ? can : p.weapons[I.slot])) {
+    if (I.slot !== p.slot && !p.cook && can) {
       p.slot = I.slot; if (p.slot < 2) p.lastGun = p.slot;
       p.reloadEnd = 0; p.shots.length = 0; p.ads = 0;
       p.switchEnd = t + 0.45;
@@ -682,7 +686,7 @@ export class Sim {
     while (p.shots.length) {
       if (t < p.nextFire - DT * 2.5) return;           // too early: keep it queued
       const [seq, yaw, pitch, vt] = p.shots.shift();
-      const rewind = vt ? Math.max(0, Math.min(30, p.lag === undefined ? 30 : Math.ceil(p.lag * 0.06) + 12, this.tick - vt)) : 0;      // no further back than the connection explains
+      const rewind = this.rewindFor(p, vt);
       if (!this.tryFire(p, ws, def, interval, yaw, pitch, rewind, seq)) { p.shots.length = 0; return; }
     }
   }
@@ -1124,32 +1128,35 @@ export class Sim {
         }
       }
     }
-    if (I.meleeSeq > p.lastMeleeSeq) {
-      p.lastMeleeSeq = I.meleeSeq;
-      if (this.time >= p.meleeNext && this.phase !== PHASE.WARMUP) {
-        p.meleeNext = this.time + TIMING.meleeCooldown;
-        this.melee(p);
-      }
+    // a quick blow with whatever is in the hands; with the knife out, a slash or a slow, heavy stab
+    const hit = I.meleeSeq > p.lastMeleeSeq, stab = I.stabSeq > p.lastStabSeq, blade = p.slot === KNIFE;
+    if (hit || stab) {
+      p.lastMeleeSeq = I.meleeSeq; p.lastStabSeq = I.stabSeq; const kind = !blade ? hit && 'strike' : stab ? 'stab' : 'slash';
+      if (kind && this.time >= p.meleeNext && this.phase !== PHASE.WARMUP && !(blade && (p.act || this.time < p.switchEnd))) { p.meleeNext = this.time + MELEE[kind].every - 0.05; this.melee(p, kind, this.rewindFor(p, I.mv)); }
     }
   }
 
-  melee(p) {
-    const eye = eyePos(this.world, p);
+  // no further back in time than the connection explains
+  rewindFor(p, vt) { return vt && !p.isBot ? Math.max(0, Math.min(30, p.lag === undefined ? 30 : Math.ceil(p.lag * 0.06) + 12, this.tick - vt)) : 0; }
+
+  melee(p, kind = 'strike', rewind = 0) {
+    const eye = eyePos(this.world, p), M = MELEE[kind];
     const f = forward(p.yaw, p.pitch);
-    this.emit({ e: 'melee', id: p.id });
+    this.emit({ e: 'melee', id: p.id, k: M.k });
     if (this.isFrozen()) return;                              // before the round is live a swing does nothing
-    const wh = this.world.raycast(eye[0], eye[1], eye[2], f[0], f[1], f[2], MELEE.range);
-    const ph = this.raycastPlayers(p, eye[0], eye[1], eye[2], f[0], f[1], f[2], wh ? wh.t : MELEE.range, 0);
-    if (ph) {
-      const behind = Math.abs(wrapAngle(ph.p.yaw - p.yaw)) < 1.0;           // a hit from behind is lethal
-      this.impacts.push([p.id, 1, r3(eye[0] + f[0] * ph.t), r3(eye[1] + f[1] * ph.t), r3(eye[2] + f[2] * ph.t), 0, 1, -1]);
-      this.damage(ph.p, behind ? 200 : MELEE.damage, p, 'melee', false);
+    const wh = this.world.raycast(eye[0], eye[1], eye[2], f[0], f[1], f[2], M.range);
+    for (const a of M.arc) {                                  // a slash sweeps: straight ahead counts first, then to the sides
+      const g = a ? forward(p.yaw + a, p.pitch) : f, w = a ? this.world.raycast(eye[0], eye[1], eye[2], g[0], g[1], g[2], M.range) : wh;
+      const ph = this.raycastPlayers(p, eye[0], eye[1], eye[2], g[0], g[1], g[2], w ? w.t : M.range, rewind); if (!ph) continue;
+      const behind = Math.abs(wrapAngle(ph.p.yaw - p.yaw)) < 1.0;           // nobody survives a stab in the back
+      this.impacts.push([p.id, 1, r3(eye[0] + g[0] * ph.t), r3(eye[1] + g[1] * ph.t), r3(eye[2] + g[2] * ph.t), 0, 1, -1]);
+      this.damage(ph.p, behind ? M.back : M.damage, p, kind === 'strike' ? 'melee' : 'knife', false);
       return;
     }
     if (wh && wh.box && wh.box.wallId !== undefined) {
       const w = this.world.walls[wh.box.wallId];
       if (w.reinforced) { this.emit({ e: 'clank', x: r2(wh.x), y: r2(wh.y), z: r2(wh.z) }); return; }
-      this.blast(wh.x, wh.y, wh.z, w.kind === 'barricade' ? 1.15 : 0.55, w.id);
+      this.blast(wh.x, wh.y, wh.z, w.kind === 'barricade' ? (kind === 'slash' ? 0.85 : 1.15) : 0.55, w.id);
       this.emit({ e: 'smash', x: r2(wh.x), y: r2(wh.y), z: r2(wh.z) });
     }
   }

@@ -7,6 +7,8 @@ import { cleanSkins } from '../shared/skins.js';
 import { SMOKE, FIRE, smokeCells } from '../shared/zones.js';
 import { ARENAS, arenaOf } from '../shared/ranks.js';
 import { Ranks } from '../server/ranks.js';
+import { MAP_LIST } from '../shared/maps.js';
+import { learn } from '../shared/tactics.js';
 
 let bad = 0;
 const ok = (name, v, more = '') => { if (!v) bad++; console.log(v ? 'ok  ' : 'FAIL', name, more); };
@@ -89,6 +91,18 @@ const throwIt = (s, slot, pitch = 0.1, secs = 5) => { run(s, 1, { slot, cookSeq:
   const c = cleanSkins({ rifle: 'sand', ak: 'fracture', nope: 'sand', smg: 'constructor', dmr: 5, sniper: '__proto__' }, 0); ok('skins: only known and unlocked ones pass', JSON.stringify(c) === '{"rifle":"sand"}' && cleanSkins({ ak: 'fracture' }, 7).ak === 'fracture' && !Object.keys(cleanSkins('x')).length && !Object.keys(cleanSkins(null)).length, JSON.stringify(c));
 }
 
+// ───────── the knife
+{
+  const face = (it, yaw, extra = {}) => { const s = ready(), p = s.players.get('me'), q = s.players.get('it'), [x, z] = [p.x, p.z]; s.world.boxes = []; s.world.raycast = () => null; run(s, 1, { slot: 6, meleeSeq: 0, stabSeq: 0 }); Object.assign(q, { x, y: 0, z: z - 1.2, yaw, hp: 100, vest: 0 }); q.input.pos = null; const hp = q.hp, hold = () => { q.x = x; q.z = z - 1.2; q.yaw = yaw; }; const ev = run(s, 0.25, { slot: 6, pitch: 0, meleeSeq: 0, stabSeq: 0, ...it, ...extra }, hold); return { lost: hp - q.hp, dead: !q.alive, ev, s, p, q, hold }; };
+  const a = face({ meleeSeq: 1 }, Math.PI), b = face({ meleeSeq: 1 }, 0), c = face({ stabSeq: 1 }, Math.PI), d = face({ stabSeq: 1 }, 0);
+  ok('knife: always there, a slash and a stab hurt', a.p.slot === 6 && a.s.inHand(a.p) === 'knife' && a.lost === 40 && c.lost === 70, `${a.lost} ${c.lost}`); ok('knife: from behind a slash almost kills, a stab does', b.lost === 90 && d.dead, `${b.lost}`); ok('knife: the kill is written down as one', d.ev.some((e) => e.e === 'kill' && e.w === 'knife'));
+  const n = a.q.hp; run(a.s, 0.3, { slot: 6, pitch: 0, meleeSeq: 2, stabSeq: 0 }, a.hold); const early = a.q.hp === n; run(a.s, 0.3, { slot: 6, pitch: 0, meleeSeq: 3, stabSeq: 0 }, a.hold); ok('knife: not faster than the arm', early && a.q.hp === n - 40, `${n} ${a.q.hp}`);
+  const g = face({ stabSeq: 1 }, Math.PI, { slot: 1 }); ok('knife: no stab with a gun in the hands', g.lost === 0, `${g.lost}`);
+  // running: six metres a second pass with the knife in the hands and not with a rifle
+  const pace = (slot, v) => { const s = ready(), p = s.players.get('me'); s.clock = () => s.time; s.trust = false; p.reach = 0; p.heardAt = s.time; s.passable = () => true; s.world.overlapsBody = () => false; let back = 0; run(s, 1, { slot }); const x = p.x; let at = x; for (let i = 0; i < 150; i++) { at += v / 60; s.setInput('me', { mx: 0, mz: 0, yaw: 0, pitch: 0, slot, pos: [at, 0, p.z], h: 1.8, tp: p.tpSeq }); s.step(); if (s.snapshot().ev.some((e) => e.e === 'tp')) { back++; at = p.x; } } return back; };
+  const k = pace(6, 5.98), r = pace(0, 6.9), w = pace(6, 8.5); ok('knife: faster on foot, but not without limit', k === 0 && r > 0 && w > 0, `sent back ${k}, with a rifle at 6.9 m/s ${r}, with it at 8.5 m/s ${w}`);
+}
+
 // ───────── sidearm, training
 {
   const s = new Sim({ mapId: 'dune', mode: 'normal', teamSize: 1, money: false }); s.addPlayer({ id: 'me', name: 'Me', team: 0 }); s.addPlayer({ id: 'it', name: 'It', team: 1 }); while (s.phase !== 'prep') s.step();
@@ -100,5 +114,21 @@ for (const drill of ['still', 'move', 'fight']) {
   let shots = 0, moved = 0; const from = new Map(); const each = (n) => { for (const e of n.ev) if (e.e === 'shot') shots++; for (const p of n.ps) if (p.id !== 'me') { const f = from.get(p.id); if (f && Math.hypot(p.x - f[0], p.z - f[1]) < 1) moved += Math.hypot(p.x - f[0], p.z - f[1]); from.set(p.id, [p.x, p.z]); } };
   run(s, 20, {}, each); const t = [...s.players.values()].find((p) => p.isBot), was = [t.x, t.z]; s.damage(t, 500, s.players.get('me'), 'rifle', false); const died = !t.alive; run(s, 3, {}, () => {});
   ok(`training, ${drill}`, died && t.alive && Math.hypot(t.x - was[0], t.z - was[1]) > 0.5 && s.phase === 'action' && (drill === 'fight' || !shots) && (drill === 'still' ? moved < 1 : moved > 5), `shots ${shots}, walked ${moved.toFixed(0)} m`);
+}
+// ───────── maps: nobody sees the other side while everybody is frozen, and there is more than one way to every site
+for (const mapId of MAP_LIST) {
+  for (const mode of ['normal', 'arena']) {
+    const s = new Sim({ mapId, mode, teamSize: 5 }); for (let i = 0; i < 10; i++) s.addPlayer({ id: 'p' + i, name: 'P', team: i % 2 }); while (s.phase !== 'prep') s.step(); const P = [...s.players.values()], A = P.filter((p) => p.team === 0), B = P.filter((p) => p.team === 1);
+    let see = 0; for (const a of A) for (const b of B) for (const [ax, az] of [[0, 0], [0.45, 0], [-0.45, 0], [0, 0.45], [0, -0.45]]) if ([0.3, 1, 1.7].some((y) => s.world.los(a.x + ax, a.y + 1.6, a.z + az, b.x, b.y + y, b.z))) see++; ok(`${mapId}, ${mode}: the teams cannot see each other at the start`, A.length === 5 && B.length === 5 && !see, see ? `${see} lines of sight` : '');
+  }
+  const s = new Sim({ mapId, teamSize: 5 }), I = learn(s); for (const k of ['A', 'B']) ok(`${mapId}, site ${k}: several ways in, places to hold`, I[k].ways.length >= 2 && I[k].ways.some((w) => w.routes.length >= 2) && I[k].back.length >= 1 && I[k].hold.length >= 6 && I[k].after.length >= 5 && I[k].plant.length >= 3, `${I[k].ways.length} ways, ${I[k].ways.reduce((n, w) => n + w.routes.length, 0)} routes, ${I[k].hold.length} places`);
+}
+// ───────── good bots do not simply run in: they lean, use grenades and go in together
+{
+  let lean = 0, all = 0, thrown = 0, rounds = 0, early = 0, plans = 0; for (const mapId of ['nightfall', 'breakwater']) {
+    const s = new Sim({ mapId, teamSize: 5, botLevel: 'elite', money: false, roundsToWin: 6 }); for (let i = 0; i < 10; i++) s.addBot(i % 2); let n = 0, t0 = 0;
+    while (n < 4 && s.phase !== 'matchEnd') { const ph = s.phase; s.step(); if (s.phase === 'action' && ph !== 'action') t0 = s.time; if (s.phase === 'action' && s.tick % 12 === 0) for (const p of s.players.values()) if (p.alive) { all++; if (Math.abs(p.lean) > 0.5) lean++; if (s.sideOf(p) === 'atk' && s.time - t0 < 12 && s.siteAt(p.x, p.z)) early++; } if (ph === 'action' && s.phase === 'roundEnd') { n++; rounds++; if (s.tac?.atk?.kind !== 'rush') plans++; } if (s.tick % 6 === 0) for (const e of s.snapshot().ev) if (e.e === 'throw') thrown++; }
+  }
+  ok('elite bots look round corners and use grenades', lean / all > 0.03 && thrown / rounds > 1.5, `leaning ${(lean / all * 100).toFixed(0)} % of the time, ${(thrown / rounds).toFixed(1)} grenades a round`); ok('and most rounds follow a plan', plans / rounds >= 0.5, `${plans} of ${rounds}, ${early} early on the site`);
 }
 console.log(bad ? `${bad} FAILED` : 'OK'); process.exit(bad ? 1 : 0);

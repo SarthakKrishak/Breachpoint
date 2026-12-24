@@ -5,13 +5,13 @@ export const BINDS = {
   forward: ['Move forward', 'KeyW'], back: ['Move back', 'KeyS'], left: ['Move left', 'KeyA'], right: ['Move right', 'KeyD'],
   jump: ['Jump / vault', 'Space'], crouch: ['Crouch', 'KeyC'], prone: ['Prone', 'KeyZ'], walk: ['Walk quietly', 'ShiftLeft'],
   leanL: ['Lean (peek) left', 'KeyQ'], leanR: ['Lean (peek) right', 'KeyE'], reload: ['Reload', 'KeyR'], use: ['Use (plant, defuse, reinforce, take)', 'KeyF'],
-  gadget: ['Breach charge', 'KeyG'], melee: ['Melee', 'KeyV'], primary: ['Primary weapon', 'Digit1'], secondary: ['Sidearm', 'Digit2'],
-  frag: ['Frag grenade', 'Digit3'], flash: ['Flashbang', 'Digit4'], smoke: ['Smoke grenade', 'Digit5'], burn: ['Fire grenade', 'Digit6'], mode: ['Fire mode', 'KeyX'], loadout: ['Buy menu and sights', 'KeyB'], score: ['Scoreboard', 'Tab'],
+  gadget: ['Breach charge', 'KeyG'], melee: ['Quick strike', 'KeyV'], primary: ['Primary weapon', 'Digit1'], secondary: ['Sidearm', 'Digit2'],
+  knife: ['Knife', 'Digit3'], frag: ['Frag grenade', 'Digit4'], flash: ['Flashbang', 'Digit5'], smoke: ['Smoke grenade', 'Digit6'], burn: ['Fire grenade', 'Digit7'], mode: ['Fire mode', 'KeyX'], loadout: ['Buy menu and sights', 'KeyB'], score: ['Scoreboard', 'Tab'],
 };
 export const keyName = (c) => ({ Space: 'Space', ShiftLeft: 'L-Shift', ShiftRight: 'R-Shift', ControlLeft: 'L-Ctrl', ControlRight: 'R-Ctrl', AltLeft: 'L-Alt', Tab: 'Tab', CapsLock: 'Caps', Backquote: '`', Enter: 'Enter', ArrowUp: 'Up', ArrowDown: 'Down', ArrowLeft: 'Left', ArrowRight: 'Right', Mouse0: 'Left mouse', Mouse2: 'Right mouse', Mouse1: 'Middle mouse', Mouse3: 'Mouse 4', Mouse4: 'Mouse 5', WheelUp: 'Wheel up', WheelDown: 'Wheel down' }[c] || c.replace(/^Key|^Digit/, '').replace(/^Numpad/, 'Num '));
 export const BIND_GROUPS = [
   ['Movement', ['forward', 'back', 'left', 'right', 'jump', 'crouch', 'prone', 'walk', 'leanL', 'leanR']],
-  ['Combat', ['fire', 'aim', 'reload', 'mode', 'melee', 'primary', 'secondary', 'swap', 'prev']],
+  ['Combat', ['fire', 'aim', 'reload', 'mode', 'melee', 'primary', 'secondary', 'knife', 'swap', 'prev']],
   ['Equipment and match', ['use', 'gadget', 'frag', 'flash', 'smoke', 'burn', 'loadout', 'score']],
 ];
 

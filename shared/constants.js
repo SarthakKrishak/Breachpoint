@@ -61,7 +61,6 @@ export const TIMING = {
   deviceTimer: 40,
   reinforceTime: 2,
   breachFuse: 2.5,
-  meleeCooldown: 0.65,
 };
 
 export const LIMITS = {
@@ -170,10 +169,10 @@ export const WEAPONS = {
     speedMult: 1.06, ads: 0.24, pellets: 1, optics: ['iron'],
   },
 };
-// Things held in the hands instead of a gun. Slots 2 to 5 are the grenades; the device appears while planting.
+// Things held in the hands instead of a gun. Slots 2 to 5 are the grenades, 6 is the knife; the device appears while planting.
 const item = (id, name, slot) => ({ id, name, slot, item: true, cls: 'EQUIPMENT', speedMult: 1.06, ads: 0.3, rpm: 60, recover: 0.5, recoil: 0, recoilYaw: 0, mag: 0, hipSpread: 0.012, adsSpread: 0.012, moveSpread: 0, bloomPerShot: 0, bloomMax: 0, optics: ['iron'] });
-export const ITEMS = { frag: item('frag', 'Frag grenade', 2), flash: item('flash', 'Flashbang', 3), smoke: item('smoke', 'Smoke grenade', 4), fire: item('fire', 'Fire grenade', 5), device: item('device', 'Device', -1) };
-export const NADE_SLOTS = { 2: 'frag', 3: 'flash', 4: 'smoke', 5: 'fire' }, NADE_IDS = Object.values(NADE_SLOTS), SLOTS = 6;
+export const ITEMS = { frag: item('frag', 'Frag grenade', 2), flash: item('flash', 'Flashbang', 3), smoke: item('smoke', 'Smoke grenade', 4), fire: item('fire', 'Fire grenade', 5), device: item('device', 'Device', -1), knife: { ...item('knife', 'Knife', 6), cls: 'KNIFE', speedMult: 1.3 } };
+export const NADE_SLOTS = { 2: 'frag', 3: 'flash', 4: 'smoke', 5: 'fire' }, NADE_IDS = Object.values(NADE_SLOTS), KNIFE = 6, SLOTS = 7, WHEEL = [0, 1, KNIFE, 2, 3, 4, 5];      // WHEEL: the order the mouse wheel goes through
 export const held = (id) => WEAPONS[id] || ITEMS[id] || WEAPONS.pistol;
 
 // Hit zones (multiplies damage; heads use the weapon's headMult)
@@ -276,13 +275,19 @@ export const NADES = {
 export const BOT_LEVELS = {
   // react: seconds from noticing somebody until the hands move. see: how quickly a figure is noticed (1 = average person). turn: rad/s
   // aimErr: how far off the sights settle (rad). track: seconds behind a target that changes direction. head: how often the aim moves up to the head
-  easy:   { name: 'Easy',   react: 0.5,  see: 0.6, aimErr: 0.066, track: 0.22, turn: 3.6, head: 0.05, strafe: 0.2, spreadMult: 1.5,  burst: 0.25 },
-  normal: { name: 'Normal', react: 0.34, see: 1,   aimErr: 0.04,  track: 0.17, turn: 5,   head: 0.12, strafe: 0.55, spreadMult: 1.2, burst: 0.35 },
-  hard:   { name: 'Hard',   react: 0.26, see: 1.4, aimErr: 0.027, track: 0.14, turn: 6.8, head: 0.2,  strafe: 0.75, spreadMult: 1.05, burst: 0.42 },
-  elite:  { name: 'Elite',  react: 0.235, see: 1.8, aimErr: 0.018, track: 0.115, turn: 8.5, head: 0.3,  strafe: 0.9, spreadMult: 1,    burst: 0.5 },
+  // peek: leans round corners and fights from cover. util: plans and throws grenades. team: waits for the others, goes in together. rush: rounds in which everybody just runs in
+  easy:   { name: 'Easy',   react: 0.5,  see: 0.6, aimErr: 0.066, track: 0.22, turn: 3.6, head: 0.05, strafe: 0.2, spreadMult: 1.5,  burst: 0.25, peek: 0.12, util: 0, team: 0.2, rush: 0.4 },
+  normal: { name: 'Normal', react: 0.42, see: 1,   aimErr: 0.04,  track: 0.17, turn: 5,   head: 0.12, strafe: 0.55, spreadMult: 1.2, burst: 0.35, peek: 0.5, util: 0.5, team: 0.6, rush: 0.2 },
+  hard:   { name: 'Hard',   react: 0.35, see: 1.4, aimErr: 0.027, track: 0.14, turn: 6.8, head: 0.2,  strafe: 0.75, spreadMult: 1.05, burst: 0.42, peek: 0.82, util: 0.85, team: 0.9, rush: 0.1 },
+  elite:  { name: 'Elite',  react: 0.31, see: 1.8, aimErr: 0.018, track: 0.115, turn: 8.5, head: 0.3,  strafe: 0.9, spreadMult: 1,    burst: 0.5, peek: 0.97, util: 1, team: 1, rush: 0.06 },
 };
 
-export const MELEE = { range: 1.7, damage: 55 };
+// strike: a quick blow with the gun in the hands. slash and stab: the knife. every: seconds between two, arc: where the blow looks for somebody
+export const MELEE = {
+  strike: { k: 0, range: 1.7, damage: 55, back: 200, every: 0.65, arc: [0] },
+  slash: { k: 1, range: 1.75, damage: 40, back: 90, every: 0.5, arc: [0, -0.15, 0.15, -0.3, 0.3] },
+  stab: { k: 2, range: 1.65, damage: 70, back: 200, every: 1, arc: [0, -0.08, 0.08] },
+};
 
 export const BOT_NAMES = [
   'Viper', 'Ghost', 'Ridge', 'Falcon', 'Nomad', 'Ember', 'Sable', 'Hex', 'Bolt', 'Onyx',

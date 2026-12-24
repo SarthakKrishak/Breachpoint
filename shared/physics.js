@@ -21,7 +21,7 @@ export class World {
     this._hits = [];
 
     for (const b of [...map.boxes, ...this.extraBoxes]) {
-      this._add({ min: b.min.slice(), max: b.max.slice(), mat: b.mat, kind: 'solid', alive: true });
+      this._add({ min: b.min.slice(), max: b.max.slice(), mat: b.mat, kind: 'solid', alive: true, block: b.block });
     }
     map.softWalls.forEach((w, wi) => {
       const wall = { id: wi, kind: w.kind, mat: w.mat, axis: w.axis, min: w.min, max: w.max, panels: [], reinforced: false };

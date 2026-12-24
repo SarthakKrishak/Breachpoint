@@ -97,7 +97,9 @@ export class Audio {
   }
   draw() { if (!this.ok()) return; const o = this.out(null, 0.3, 1, 0.1); this.noise(o, 0, 0.2, 1000, 0.6, 'lowpass', 0.8, 0.06); this.noise(o, 0.16, 0.03, 2300, 3, 'bandpass', 0.8); this.noise(o, 0.26, 0.025, 1500, 3, 'bandpass', 0.7); }
   ads(on) { if (!this.ok()) return; const o = this.out(null, on ? 0.13 : 0.09, 1, 0); this.noise(o, 0, 0.14, on ? 1000 : 750, 0.5, 'lowpass', 1, 0.04); }
-  swing(pos) { if (!this.ok()) return; this.noise(this.out(pos, 0.5, 2.5, 0.15), 0, 0.22, 500, 1.2, 'bandpass', 0.8, 0.08, 1400); }
+  // kind: 0 the gun, 1 a slash with the knife, 2 a stab
+  swing(pos, kind = 0) { if (!this.ok()) return; const o = this.out(pos, kind ? 0.42 : 0.5, 2.5, 0.15), v = 0.92 + Math.random() * 0.16; if (kind === 1) { this.noise(o, 0.03, 0.15, 1100 * v, 1.6, 'bandpass', 0.8, 0.05, 3000 * v); this.noise(o, 0.06, 0.09, 5200, 3, 'bandpass', 0.18, 0.03, 7000); } else if (kind === 2) { this.noise(o, 0, 0.2, 350, 0.8, 'lowpass', 0.5, 0.1); this.noise(o, 0.2, 0.16, 800 * v, 1.3, 'bandpass', 0.95, 0.05, 2200 * v); } else this.noise(o, 0, 0.22, 500, 1.2, 'bandpass', 0.8, 0.08, 1400); }
+  blade() { if (!this.ok()) return; const o = this.out(null, 0.26, 1, 0.12); this.noise(o, 0, 0.12, 900, 0.7, 'lowpass', 0.6, 0.04); this.noise(o, 0.07, 0.16, 4200, 4, 'bandpass', 0.7, 0.05, 6800); this.tone(o, 0.2, 0.32, 3450, 3400, 'sine', 0.07); this.tone(o, 0.2, 0.22, 5230, 5180, 'sine', 0.045); }      // out of the sheath
   pin(pos) { this.clicks(pos, [[0, 4200, 0.8, 0.02], [0.05, 5200, 0.6, 0.05]], 0.5); }      // the pin comes out: the fuse is running
   lob(pos) { if (!this.ok()) return; this.clicks(pos, [[0.02, 3600, 0.6, 0.03], [0.07, 2500, 0.3, 0.03]], 0.4); this.noise(this.out(pos, 0.45, 2.5, 0.1), 0, 0.24, 420, 1, 'bandpass', 0.8, 0.09, 1300); }      // the lever flies off as it leaves the hand
   key(pos, n = 0) { if (!this.ok()) return; const o = this.out(pos, 0.3, 2.4, 0.15); this.noise(o, 0, 0.018, 2600, 2.5, 'bandpass', 0.9, 0.0008); this.tone(o, 0.012, 0.075, 1180 + n * 95, 1180 + n * 95, 'square', 0.16); }      // a key on the device
