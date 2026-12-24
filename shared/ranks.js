@@ -13,9 +13,10 @@ export const ARENAS = [
 export const arenaOf = (pts) => { let i = 0; while (i < ARENAS.length - 1 && pts >= ARENAS[i + 1].at) i++; return i; };
 
 // Points for one finished match. bots: nobody but bots on the other side. diff: average points of the opponents minus your own.
-export function matchPoints({ win, k = 0, d = 0, bots = false, diff = 0, left = false }) {
+// again: how often the same people have already met today. After a few matches they count for half, later for nothing.
+export function matchPoints({ win, draw = false, k = 0, d = 0, bots = false, diff = 0, left = false, again = 0 }) {
   if (left) return bots ? -10 : -25;
   const play = Math.max(-6, Math.min(8, Math.round((k - d) / 2))), tilt = Math.max(-8, Math.min(8, Math.round(diff / 50)));
-  const p = win ? Math.max(12, 28 + play + tilt) : Math.min(-6, -18 + play + tilt);
-  return bots ? Math.round(p / 2) : p;
+  const p = draw ? Math.max(-5, Math.min(5, play + tilt)) : win ? Math.max(12, 28 + play + tilt) : Math.min(-6, -18 + play + tilt);
+  return again >= 10 ? 0 : bots || again >= 5 ? Math.round(p / 2) : p;
 }

@@ -1,0 +1,20 @@
+// Leaning in the browser, both ways of doing it, with real key presses. Needs a running server.   node tools/peektest.mjs [url]
+import { launch } from './cdp.mjs';
+const url = process.argv[2] || 'http://localhost:3000/', z = (ms) => new Promise((r) => setTimeout(r, ms)); let bad = 0; const ok = (n, v, more = '') => { if (!v) bad++; console.log(v ? 'ok  ' : 'FAIL', n, more); };
+const c = await launch({ width: 960, height: 540 }); await c.goto(url); await c.until('window.__bp && __bp.prep', 30000);
+await c.eval(`window.__bpNoLock=true; __bp.settings.fullscreen=false; __bp.settings.leanHold=false; Object.assign(__bp.opts,{kind:'training',mapId:'dune',drill:'still',targets:1}); __bp.train(); return 1`);
+await c.until('__bp.game?.active && __bp.game.latest && __bp.game.latest.phase==="action" && __bp.game.input.enabled', 40000);
+await c.eval(`for (const b of __bp.game.conn.sim.players.values()) if (b.isBot) b.brain.update = () => {}; return 1`);
+const lean = async () => +(await c.eval(`return __bp.game.me.lean`)), sim = async () => +(await c.eval(`return __bp.game.conn.sim.players.get('me').input.lean`)), down = (k) => c.key(k), up = (k) => c.key(k, false), near = (a, b) => Math.abs(a - b) < 0.08;
+const tap = async (k) => { await down(k); await z(60); await up(k); await z(700); };
+await tap('KeyQ'); let v = await lean(); ok('press once: Q leans left and stays', near(v, -1) && await sim() === -1, v.toFixed(2));
+await tap('KeyE'); v = await lean(); ok('press once: E changes the side', near(v, 1), v.toFixed(2));
+await tap('KeyE'); v = await lean(); ok('press once: E again stands straight', near(v, 0) && await sim() === 0, v.toFixed(2));
+await tap('KeyQ'); await c.eval(`__bp.settings.leanHold=true; return 1`); await z(600); v = await lean(); ok('changing the setting ends a lean', near(v, 0), v.toFixed(2));
+await down('KeyQ'); await z(700); v = await lean(); ok('hold: leans while Q is down', near(v, -1) && await sim() === -1, v.toFixed(2));
+await down('KeyE'); await z(700); v = await lean(); ok('hold: the key pressed last wins', near(v, 1), v.toFixed(2));
+await up('KeyE'); await z(700); v = await lean(); ok('hold: letting go falls back to the other key', near(v, -1), v.toFixed(2));
+await up('KeyQ'); await z(700); v = await lean(); ok('hold: letting go stands straight', near(v, 0) && await sim() === 0, v.toFixed(2));
+await down('KeyE'); await z(400); await c.eval(`window.__bpNoLock=false; window.dispatchEvent(new Event('blur')); window.__bpNoLock=true; return 1`); await z(700); v = await lean(); ok('hold: no stuck lean when the window loses focus', near(v, 0), v.toFixed(2)); await up('KeyE');
+await c.eval(`__bp.settings.leanHold=false; return 1`);
+console.log(bad ? `${bad} FAILED` : 'OK', c.logs.length ? JSON.stringify(c.logs).slice(0, 400) : ''); await c.close(); process.exit(bad ? 1 : 0);

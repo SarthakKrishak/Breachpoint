@@ -1,7 +1,10 @@
-// Verifies arena points, the grenade fuse, training and the sidearm: node tools/rulestest.js
+// Verifies arena points, grenades, smoke and fire, money, training and the sidearm: node tools/rulestest.js
 import { randomBytes } from 'node:crypto';
 import { Sim } from '../shared/sim.js';
-import { NADES } from '../shared/constants.js';
+import { NADES, TIMING } from '../shared/constants.js';
+import { MONEY, PRICES, KIT_TIME } from '../shared/economy.js';
+import { cleanSkins } from '../shared/skins.js';
+import { SMOKE, FIRE, smokeCells } from '../shared/zones.js';
 import { ARENAS, arenaOf } from '../shared/ranks.js';
 import { Ranks } from '../server/ranks.js';
 
@@ -21,16 +24,19 @@ const ok = (name, v, more = '') => { if (!v) bad++; console.log(v ? 'ok  ' : 'FA
   ok('ranked against bots counts for half', A.settle([solo], 0, true)[0].change.d === 14);
   const me = who(A, 0, 50), me2 = { ...me, team: 1 }; ok('playing against yourself in two tabs changes nothing', !A.settle([me, me2], 0, false).length);
   const zero = who(A, 0, 5); A.settle([zero, who(A, 1, 5)], 1, false); ok('never below zero', zero.rank.pts === 0); ok('leaving early costs points', A.quit(who(A, 0, 100).rank).d === -25);
+  { const p = who(A, 0, 100), q = who(A, 1, 100), d = A.settle([p, q], -1, false).map((r) => r.change.d); ok('a draw moves nobody far', d.every((v) => Math.abs(v) <= 5) && p.rank.w === 0, d.join(' ')); }
+  { const p = who(A, 0, 1000), q = who(A, 1, 1000), got = []; for (let i = 0; i < 13; i++) { p.rank.pts = q.rank.pts = 1000; got.push(A.settle([p, q], 0, false)[0].change.d); } ok('the same two players cannot feed each other points', got[0] === 28 && got[4] === 28 && got[5] === 14 && got[9] === 14 && got[10] === 0 && got[12] === 0, got.join(' ')); }
+  { const p = { ...who(A, 0, 1000), address: 'x' }, got = []; for (let i = 0; i < 25; i++) { const q = { ...who(A, 1, 1000), address: 'y' }; p.rank.pts = 1000; got.push(A.settle([p, q], 0, false)[0].change.d); } ok('nor with a fresh opponent every time', got[0] === 28 && got[12] === 14 && got[24] === 0, got.join(' ')); }
 }
 
 // ───────── grenades
-const ready = (o) => { const s = new Sim({ mapId: 'dune', mode: 'normal', teamSize: 2, ...o }); s.addPlayer({ id: 'me', name: 'Me', team: 0 }); s.addPlayer({ id: 'it', name: 'It', team: 1 }); while (s.phase !== 'action') s.step(); return s; };
+const ready = (o) => { const s = new Sim({ mapId: 'dune', mode: 'normal', teamSize: 2, money: false, ...o }); s.addPlayer({ id: 'me', name: 'Me', team: 0 }); s.addPlayer({ id: 'it', name: 'It', team: 1 }); while (s.phase !== 'action') s.step(); return s; };
 const run = (s, secs, input, each) => { const p = s.players.get('me'), ev = []; for (let i = 0; i < secs * 60; i++) { s.setInput('me', { mx: 0, mz: 0, yaw: 0, pitch: 0.2, pos: [p.x, p.y, p.z], h: 1.8, tp: p.tpSeq, ...input }); s.step(); const n = s.snapshot(); ev.push(...n.ev); each?.(n); } return ev; };
 {
   const s = ready(), p = s.players.get('me'); let ev = run(s, 1, { slot: 2, cookSeq: 0, throwSeq: 0 });
-  ok('taking a grenade in hand does not throw it', !ev.some((e) => e.e === 'cook' || e.e === 'throw') && p.frags === 1 && s.snapshot().ps.find((q) => q.id === 'me').w === 'frag');
+  ok('taking a grenade in hand does not throw it', !ev.some((e) => e.e === 'cook' || e.e === 'throw') && p.bag.frag === 1 && s.snapshot().ps.find((q) => q.id === 'me').w === 'frag');
   ev = run(s, 1.5, { slot: 2, cookSeq: 1, throwSeq: 0 }); ok('pin out, still in the hand', ev.some((e) => e.e === 'cook' && e.id === 'me') && !ev.some((e) => e.e === 'throw'));
-  ev = run(s, 0.4, { slot: 2, cookSeq: 1, throwSeq: 1 }); ok('letting go throws it', ev.filter((e) => e.e === 'throw').length === 1 && p.frags === 0);
+  ev = run(s, 0.4, { slot: 2, cookSeq: 1, throwSeq: 1 }); ok('letting go throws it', ev.filter((e) => e.e === 'throw').length === 1 && p.bag.frag === 0);
   let t = 0, at = 0; run(s, 4, { slot: 0, cookSeq: 1, throwSeq: 1 }, (n) => { t += 1 / 60; if (n.ev.some((e) => e.e === 'frag' || e.e === 'nadeBoom' || e.e === 'fragBoom' || (e.e === 'boom' && e.k === 0))) at ||= t; if (n.nd?.length) at = t; });
   ok('it goes off when the fuse has burnt down', Math.abs(at + 1.9 - NADES.frag.fuse) < 0.5, `${(at + 1.9).toFixed(1)} s after the pin`);
 }
@@ -38,9 +44,54 @@ const run = (s, secs, input, each) => { const p = s.players.get('me'), ev = []; 
   const s = ready(), p = s.players.get('me'); run(s, 1, { slot: 2, cookSeq: 0, throwSeq: 0 }); run(s, NADES.frag.fuse + 0.4, { slot: 2, cookSeq: 1, throwSeq: 0 });
   ok('holding it too long is deadly', !p.alive);
 }
+// ───────── smoke and fire
+const throwIt = (s, slot, pitch = 0.1, secs = 5) => { run(s, 1, { slot, cookSeq: 0, throwSeq: 0 }); return [...run(s, 0.3, { slot, pitch, cookSeq: 1, throwSeq: 0 }), ...run(s, secs, { slot, pitch, cookSeq: 1, throwSeq: 1 })]; };
+{
+  const s = ready(), p = s.players.get('me'), ev = throwIt(s, 4), z = s.zones[0]; ok('a smoke grenade makes a cloud', ev.filter((e) => e.e === 'smoke').length === 1 && z && !z.kind && z.cells.length > 60 && !p.bag.smoke, `${z?.cells.length} cells, ${(z.max[0] - z.min[0]).toFixed(1)} m wide`);
+  const c = [z.x, 1.4, z.z]; ok('nobody sees through it', s.world.los(c[0] - 5, 1.6, c[2], c[0] + 5, 1.6, c[2]) ? !s.sight(c[0] - 5, 1.6, c[2], c[0] + 5, 1.6, c[2]) : !s.sight(c[0], 1.6, c[2] - 5, c[0], 1.6, c[2] + 5));
+  ok('two people face to face inside it still see each other', s.sight(c[0], 1.5, c[2], c[0] + 0.7, 1.5, c[2]));
+  const n = s.snapshot(); ok('the screens are told where and until when', n.zn.length === 1 && n.zn[0][6] - n.zn[0][5] === SMOKE.life * 60); run(s, SMOKE.life + 0.5, { slot: 0, cookSeq: 1, throwSeq: 1 }); ok('it clears', !s.zones.length);
+}
+{
+  const s = ready(), m = s.map, bad2 = []; for (const [x, z] of [...m.spawns.atk, ...m.spawns.def]) { const a = smokeCells(s.world, m.bounds, x, 0.06, z), b = smokeCells(s.world, m.bounds, x, 0.06, z); if (a.cells.join() !== b.cells.join() || a.cells.length < 50) bad2.push(a.cells.length); } ok('the same cloud is worked out every time', !bad2.length, bad2.join(' '));
+}
+{
+  const s = ready(), p = s.players.get('me'), it = s.players.get('it'), ev = throwIt(s, 5, -0.2, 2.5), f = s.zones.find((z) => z.kind); ok('a fire grenade burns where it lands', ev.filter((e) => e.e === 'fire').length === 1 && f && f.cells.length > 20, `${f?.cells.length} cells`);
+  const pos = f.cells[3]; it.hp = 100; let t = 0; while (it.alive && t < 6) { it.x = pos[0]; it.z = pos[2]; it.y = pos[1]; s.step(); t += 1 / 60; } ok('standing in it kills in about two and a half seconds', !it.alive && t > 1.8 && t < 3.4, `${t.toFixed(1)} s`); ok('the kill is counted', p.kills === 1);
+}
+{
+  const s = ready(), p = s.players.get('me'), ev = throwIt(s, 5, -0.2, 2), f = s.zones.find((z) => z.kind); void ev; p.bag.smoke = 1; s.nades.push({ id: 99, type: 'smoke', owner: 'me', team: 0, x: f.x, y: f.y + 0.1, z: f.z, vx: 0, vy: 0, vz: 0, at: s.time }); run(s, 1, { slot: 0, cookSeq: 1, throwSeq: 1 }); ok('smoke puts fire out', !s.zones.some((z) => z.kind) && s.zones.some((z) => !z.kind));
+}
+{
+  const s = ready(), p = s.players.get('me'); run(s, 1, { slot: 5, cookSeq: 0, throwSeq: 0 }); run(s, NADES.fire.fuse + 3.5, { slot: 5, cookSeq: 1, throwSeq: 0 }); ok('a fire grenade held too long burns its owner', !p.alive || p.hp < 60, `${p.hp}`);
+}
+
+// ───────── money
+{
+  const s = new Sim({ mapId: 'dune', mode: 'normal', teamSize: 2, roundsToWin: 4 }), P = {}; for (const [id, team] of [['me', 0], ['pal', 0], ['it', 1], ['at', 1]]) P[id] = s.addPlayer({ id, name: id, team }) || s.players.get(id); const { me, pal, it, at } = P, prep = () => { while (s.phase !== 'prep') s.step(); }, go = () => { while (s.phase !== 'action') s.step(); }, end = (team, why = 'eliminated') => { s.endRoundTeam(team, why); };
+  prep(); ok('everybody starts with a pistol and $800', [me, pal, it, at].every((p) => p.money === 800 && !p.weapons[0] && p.weapons[1].id === 'pistol' && !p.bag.frag)); ok('there is time to shop', Math.abs(s.phaseEnd - s.time - TIMING.shop) < 0.1);
+  ok('no rifle for $800', !s.buy('me', 'rifle') && me.money === 800 && !me.weapons[0]); ok('a better pistol, exchanged, returned', s.buy('me', 'heavy') && me.money === 300 && s.buy('me', 'revolver') && me.money === 100 && me.weapons[1].id === 'revolver' && s.buy('me', 'revolver', true) && me.money === 800 && me.weapons[1].id === 'pistol');
+  ok('armour and grenades', s.buy('me', 'vest') && !s.buy('me', 'vest') && me.money === 150 && !s.buy('me', 'smoke') && s.buy('me', 'vest', true) && s.buy('me', 'flash') && s.buy('me', 'flash') && !s.buy('me', 'flash') && s.buy('me', 'smoke') && me.money === 100 && me.bag.flash === 2, `$${me.money}`);
+  const def = [me, it].find((p) => s.sideOf(p) === 'def'), atk = def === me ? it : me; def.money = def.had.money = 800; for (const k in def.had.bag) def.bag[k] = 0; ok('only Gatewards get a defuse kit', s.buy(def.id, 'kit') && !s.buy(atk.id, 'kit')); ok('nonsense is refused', ![null, 'constructor', '__proto__', 'toString', {}, 'knife', 'device'].some((w) => s.buy('me', w)));
+  go(); ok('the shop is closed once the round is live', !s.buy('pal', 'heavy') && pal.money === 800); const before = me.money; s.damage(it, 500, me, 'pistol', false); ok('a kill pays', me.money === before + 300); const m0 = me.money, i0 = it.money, a0 = at.money; end(0);
+  ok('winning pays more than losing', me.money === m0 + MONEY.win && it.money === i0 + MONEY.loss[0] && at.money === a0 + MONEY.loss[0], `$${me.money} $${it.money}`); const flash = me.bag.flash; prep(); ok('who survived keeps the equipment', me.bag.flash === flash && at.weapons[1].id === 'pistol' && it.weapons[1].id === 'pistol' && !it.bag.frag);
+  me.money = me.had.money = 5000; ok('a rifle for the round', s.buy('me', 'ak') && s.buy('me', 'rifle') && me.money === 5000 - PRICES.rifle && me.weapons[0].id === 'rifle'); go(); me.weapons[0].mag = 3; s.damage(pal, 500, it, 'pistol', false); end(0); prep(); ok('it is still there in the next one, loaded', me.weapons[0]?.id === 'rifle' && me.weapons[0].mag > 20 && !pal.weapons[0]); ok('and cannot be sold', !s.buy('me', 'rifle', true));
+  ok('a longer losing streak pays more', MONEY.loss[1] > MONEY.loss[0] && at.money === 800 + MONEY.loss[0] + MONEY.loss[1] && s.losses[1] === 2, `$${at.money}`); go(); end(1); prep(); ok('new half, everybody starts over', [me, pal, it, at].every((p) => p.money === 800 && !p.weapons[0]), `round ${s.round}`);
+}
+{
+  const s = new Sim({ mapId: 'dune', mode: 'normal', teamSize: 1 }); s.addPlayer({ id: 'me', name: 'Me', team: 0 }); s.addPlayer({ id: 'it', name: 'It', team: 1 }); while (s.phase !== 'action') s.step(); const q = [...s.players.values()], a = q.find((p) => s.sideOf(p) === 'atk'), d = q.find((p) => s.sideOf(p) === 'def');
+  for (const [kit, time] of [[false, TIMING.defuseTime], [true, KIT_TIME]]) { s.device = { state: 'planted', x: d.x, y: 0, z: d.z, site: 'A', explodeAt: s.time + 40, planter: a.id }; d.kit = kit; d.act = null; let t = 0; s.phase = 'action'; s.phaseEnd = s.time + 60; while (s.phase === 'action' && t < 9) { s.setInput(d.id, { yaw: 0, pitch: 0, pos: [d.x, d.y, d.z], h: 1.8, tp: d.tpSeq, interact: true }); s.step(); t += 1 / 60; } ok(kit ? 'the kit saves time' : 'defusing without a kit', Math.abs(t - time) < 0.3, `${t.toFixed(1)} s`); }
+}
+{
+  const hurt = (vest) => { const s = ready(), me = s.players.get('me'), it = s.players.get('it'); it.vest = vest; const d = s.armoured(it, 30); void me; return [d, it.vest]; }, [a, av] = hurt(0), [b, bv] = hurt(100), [c, cv] = hurt(4); ok('body armour takes its share and wears out', a === 30 && Math.abs(b - 30 * 0.66) < 0.01 && bv === 85 && c > b && c < 30 && cv === 0 && av === 0, `${b.toFixed(1)} ${c.toFixed(1)}`);
+}
+{
+  const c = cleanSkins({ rifle: 'sand', ak: 'fracture', nope: 'sand', smg: 'constructor', dmr: 5, sniper: '__proto__' }, 0); ok('skins: only known and unlocked ones pass', JSON.stringify(c) === '{"rifle":"sand"}' && cleanSkins({ ak: 'fracture' }, 7).ak === 'fracture' && !Object.keys(cleanSkins('x')).length && !Object.keys(cleanSkins(null)).length, JSON.stringify(c));
+}
+
 // ───────── sidearm, training
 {
-  const s = new Sim({ mapId: 'dune', mode: 'normal', teamSize: 1 }); s.addPlayer({ id: 'me', name: 'Me', team: 0 }); s.addPlayer({ id: 'it', name: 'It', team: 1 }); while (s.phase !== 'prep') s.step();
+  const s = new Sim({ mapId: 'dune', mode: 'normal', teamSize: 1, money: false }); s.addPlayer({ id: 'me', name: 'Me', team: 0 }); s.addPlayer({ id: 'it', name: 'It', team: 1 }); while (s.phase !== 'prep') s.step();
   run(s, 0.3, { slot: 1, sidearm: 'revolver', loadout: 'ak' }); const m = s.snapshot().ps.find((q) => q.id === 'me'); ok('loadout: main weapon and sidearm', m.w === 'revolver' && m.p0 === 'ak' && m.p1 === 'revolver', `${m.p0} ${m.p1}`);
   run(s, 0.3, { slot: 1, sidearm: 'sniper', loadout: 'constructor' }); const q = s.snapshot().ps.find((r) => r.id === 'me'); ok('nonsense is refused', q.p1 === 'revolver' && q.p0 === 'ak');
 }

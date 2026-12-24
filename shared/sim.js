@@ -1,7 +1,7 @@
 // Authoritative match simulation. Runs in the browser (vs bots) and on the server (online).
 import {
   DT, PLAYER, PHASE, isFrozen, TIMING, LIMITS, WEAPONS, PRIMARIES, SIDEARMS, ARENA_WEAPONS, PANEL, BREACH, DEVICE, MELEE, BOT_NAMES,
-  ZONES, MAT_PEN, PEN_DEFAULT, NADES, NADE_SLOTS, held, spreadOffset, shotSpread,
+  ZONES, MAT_PEN, PEN_DEFAULT, NADES, NADE_SLOTS, NADE_IDS, SLOTS, held, spreadOffset, shotSpread,
 } from './constants.js';
 import { MAPS } from './maps.js';
 import { World, raySphere, forward, rightVec, wrapAngle } from './physics.js';
@@ -9,7 +9,16 @@ import { stepMovement, eyePos, stanceFromHeight } from './movement.js';
 import { NavGrid } from './nav.js';
 import { BotBrain } from './bot.js';
 import { nadeLaunch, stepNade } from './nade.js';
+import { SMOKE, FIRE, smokeCells, smokeFront, fireCells } from './zones.js';
+import { MONEY, VEST, KIT_TIME, startMoney, bounty, bare, spent, trade } from './economy.js';
+import { SKINS } from './skins.js';
 import { tableBoxes, tableSlots, arenaSpawn, lookSlot, PICK_RANGE } from './arena.js';
+
+// What a person's own movement may add up to. PACE is the fastest anybody runs plus a margin and SLACK what can be ahead of it. Only a gap in
+// the connection gives more, for the time nothing was heard (at most STALL seconds), so nobody can stand still and save up for a leap.
+const PACE = PLAYER.runSpeed * Math.max(...Object.values(WEAPONS).map((w) => w.speedMult)) * 1.15, SLACK = PACE * 0.4, STALL = 1.5;
+const RISE = PLAYER.jumpVel ** 2 / (2 * PLAYER.gravity) + PLAYER.vaultMax + 0.2, AIRTIME = 2.5;
+const HISTORY = 40;
 
 const r2 = (v) => Math.round(v * 100) / 100;
 const r3 = (v) => Math.round(v * 1000) / 1000;
@@ -18,7 +27,7 @@ function emptyInput() {
   return {
     mx: 0, mz: 0, walk: false, crouch: false, prone: false, jump: false, ads: false,
     fire: false, fireSeq: 0, reload: false, interact: false, gadgetSeq: 0, meleeSeq: 0, cookSeq: 0, throwSeq: 0,
-    slot: 0, lean: 0, viewTick: 0, loadout: null, pick: null,
+    slot: 0, lean: 0, pick: null,
   };
 }
 
@@ -36,6 +45,7 @@ export class Sim {
     if (this.opts.mode !== 'arena' && this.opts.mode !== 'training') this.opts.mode = 'normal';
     this.arena = this.opts.mode === 'arena';
     this.training = this.opts.mode === 'training';
+    this.economy = this.opts.mode === 'normal' && this.opts.money !== false && this.opts.money !== 0; this.losses = [0, 0]; this.newHalf = true;      // money: false makes every weapon free
     this.map = MAPS[this.opts.mapId];
     this.world = buildWorld(this.map, this.opts.mode);
     this.slots = this.arena ? tableSlots(this.map) : [];
@@ -55,21 +65,24 @@ export class Sim {
     this.device = null;
     this.charges = [];
     this.chargeId = 1;
-    this.history = [];
     this.noises = [];
     this.bullets = [];      // projectiles in flight
     this.impacts = [];      // bullet impacts this tick → one compact event
     this.nades = [];
     this.nadeId = 1;
+    this.zones = [];        // smoke clouds and burning ground
+    this.skins = {};        // player → { weapon: skin }
     this.attackSite = 'A';
     this.brokenThisTick = [];
     this.winner = -1;
     this.nextBotName = 0;
+    this.trust = false;                                     // true: the only person plays on this computer, so there is nobody to cheat
+    this.clock = () => performance.now() / 1000;            // real time, because the simulation of a busy server can run late
   }
 
   // ───────────── players
   // arena: the player's rank badge (index into ARENAS), shown to everybody
-  addPlayer({ id, name, team, isBot = false, level, arena = null }) {
+  addPlayer({ id, name, team, isBot = false, level, arena = null, skins = null }) {
     const p = {
       id, name, team, isBot, arena,
       alive: false, hp: PLAYER.maxHp,
@@ -77,12 +90,12 @@ export class Sim {
       yaw: 0, pitch: 0, lean: 0,
       input: emptyInput(),
       lastFireSeq: 0, lastGadgetSeq: 0, lastMeleeSeq: 0, lastCookSeq: 0, lastThrowSeq: 0, lastInteract: false,
-      shots: [], shotNo: 0, ads: 0, frags: 0, flashes: 0, nadeNext: 0, cook: 0, letGo: false, nadeAim: null,
-      loadout: { primary: 'rifle', sidearm: 'pistol' }, lastGun: 0,
+      shots: [], shotNo: 0, ads: 0, bag: bare().bag, nadeNext: 0, cook: 0, letGo: false, nadeAim: null,
+      loadout: { primary: 'rifle', sidearm: 'pistol' }, lastGun: 0, money: 0, vest: 0, kit: false, had: null,
       slot: 0, weapons: [], reloadEnd: 0, nextFire: 0, switchEnd: 0, bloom: 0,
       meleeNext: 0, act: null, reinforceLeft: 0, breachLeft: 0,
       kills: 0, deaths: 0, score: 0,
-      lastMoveTime: 0, speed: 0, px: 0, pz: 0,
+      speed: 0, velX: 0, velZ: 0, px: 0, pz: 0, sx: 0, sz: 0, hist: [],
       lastAttacker: null, lastHurtTime: -10,
       brain: null,
     };
@@ -95,10 +108,11 @@ export class Sim {
     const spawns = this.map.spawns[side];
     const n = [...this.players.values()].filter((q) => q.team === team).length;
     const sp = this.arena ? arenaSpawn(this.map, side, n) : spawns[n % spawns.length];
-    p.x = p.px = sp[0]; p.z = p.pz = sp[1];
+    p.x = p.px = sp[0]; p.z = p.pz = sp[1]; this.landed(p);
     p.yaw = Math.atan2(sp[0], sp[1]);
     p.alive = this.phase === PHASE.WARMUP;
-    this.giveWeapons(p);
+    if (this.economy) { const m = [...this.players.values()].filter((q) => q.team === team); p.money = m.length && this.round ? Math.round(m.reduce((a, q) => a + q.money, 0) / m.length / 50) * 50 : startMoney(this.opts.roundsToWin); }      // who comes late has what the others have
+    this.giveWeapons(p); this.setSkins(p, skins || (isBot ? this.botSkins() : null));
     this.players.set(id, p);
     this.order.push(id);
     this.emit({ e: 'roster', list: this.roster() });
@@ -116,9 +130,14 @@ export class Sim {
     return this.addPlayer({ id, name: (name || this.botName()) + ' [BOT]', team, isBot: true, level });
   }
 
+  // Weapon finishes. The caller has checked them (cleanSkins). About a third of the bots like to show off.
+  setSkins(p, list) { const s = { ...this.skins }; delete s[p.id]; if (list && Object.keys(list).length) s[p.id] = list; this.skins = s; }
+  botSkins() { if (Math.random() > 0.35) return null; const s = SKINS[Math.floor(Math.random() * SKINS.length)].id; return Object.fromEntries(Object.keys(WEAPONS).map((w) => [w, s])); }
+
   removePlayer(id) {
     const p = this.players.get(id);
     if (!p) return;
+    this.setSkins(p, null);
     this.players.delete(id);
     this.order = this.order.filter((x) => x !== id);
     this.emit({ e: 'roster', list: this.roster() });
@@ -142,14 +161,14 @@ export class Sim {
   }
 
   // The reverse: a person takes a bot's seat, where it stands and with what it carries.
-  takeOver(id, name, fresh = false, arena = null) {
+  takeOver(id, name, fresh = false, arena = null, skins = null) {
     const p = this.players.get(id);
     if (!p || !p.isBot) return false;
-    p.isBot = false; p.brain = null; p.name = name; p.arena = arena;
+    p.isBot = false; p.brain = null; p.name = name; p.arena = arena; this.setSkins(p, skins);
     p.input = { ...emptyInput(), slot: p.slot };
     p.lastFireSeq = p.lastGadgetSeq = p.lastMeleeSeq = p.lastCookSeq = p.lastThrowSeq = 0; p.letGo = !!p.cook; p.nadeAim = null;
-    p.shots.length = 0; p.act = null; p.vault = null; p.lastInteract = false;
-    p.lastMoveTime = this.time; p.tpAck = -1;
+    p.shots.length = 0; p.shotNo = 0; p.act = null; p.vault = null; p.lastInteract = false;
+    this.landed(p); p.tpAck = -1;
     if (fresh) p.kills = p.deaths = p.score = 0;
     this.emit({ e: 'roster', list: this.roster() });
     this.emit({ e: 'tp', id, n: p.tpSeq = (p.tpSeq || 0) + 1, x: r2(p.x), y: r2(p.y), z: r2(p.z), yaw: r3(p.yaw) });
@@ -164,6 +183,8 @@ export class Sim {
   }
 
   sideOf(p) { return this.teamSide[p.team]; }
+  // the first player for whom f is true
+  who(f) { for (const p of this.players.values()) if (f(p)) return p; return null; }
   teamOfSide(side) { return this.teamSide[0] === side ? 0 : 1; }
 
   emit(ev) { this.events.push(ev); }
@@ -172,7 +193,8 @@ export class Sim {
   setInput(id, inp) {
     const p = this.players.get(id);
     if (!p || p.isBot) return;
-    const I = p.input;
+    const I = p.input, now = this.clock(), gap = Math.max(0, now - p.heardAt), gain = Math.min(STALL, gap) * PACE; p.heardAt = now;
+    p.reach = Math.min(p.reach + gain, Math.max(SLACK, p.reach - gain, gain)); p.airT += p.onGround ? 0 : Math.min(gap, 0.25);
     const num = (v, m) => (typeof v === 'number' ? Math.max(-m, Math.min(m, v)) || 0 : 0);
     I.mx = num(inp.mx, 1); I.mz = num(inp.mz, 1);
     I.walk = !!inp.walk; I.crouch = !!inp.crouch; I.prone = !!inp.prone; I.jump = !!inp.jump; I.ads = !!inp.ads;
@@ -182,19 +204,20 @@ export class Sim {
     if (typeof inp.meleeSeq === 'number') I.meleeSeq = inp.meleeSeq;
     if (typeof inp.cookSeq === 'number') I.cookSeq = inp.cookSeq;
     if (typeof inp.throwSeq === 'number') I.throwSeq = inp.throwSeq;
-    // every shot carries the exact aim at the moment the trigger broke: [seq, yaw, pitch, viewTick]
+    // every shot carries the exact aim at the moment the trigger broke: [number, yaw, pitch, viewTick]. The number decides where in the
+    // spread the bullet goes, so it has to count on; otherwise somebody could always send the one that flies straight.
     if (Array.isArray(inp.shots)) {
       for (const q of inp.shots.slice(0, 6)) {
-        if (Array.isArray(q) && q.length >= 3 && q.slice(0, 3).every((v) => typeof v === 'number' && Math.abs(v) < 1e9) && p.shots.length < 6) {
-          p.shots.push([q[0] | 0, q[1], Math.max(-1.5, Math.min(1.5, q[2])), q[3] | 0]);
+        if (Array.isArray(q) && q.length >= 3 && q.slice(0, 3).every((v) => typeof v === 'number' && Math.abs(v) < 3e9) && p.shots.length < 6) {
+          const n = q[0] & 0x7fffffff, on = n - p.shotNo; p.shotNo = !p.shotNo || (on > 0 && on < 5) ? n : p.shotNo + 1 & 0x7fffffff;
+          p.shots.push([p.shotNo, q[1], Math.max(-1.5, Math.min(1.5, q[2])), q[3] | 0]);
         }
       }
     }
-    if (inp.slot === 0 || inp.slot === 1 || inp.slot === 2 || inp.slot === 3) I.slot = inp.slot;
+    if (Number.isInteger(inp.slot) && inp.slot >= 0 && inp.slot < SLOTS) I.slot = inp.slot;
     I.lean = num(inp.lean, 1);
-    I.viewTick = inp.viewTick | 0;
-    // weapons can be changed until the round goes live, in training at any time
-    const L = p.loadout, open = this.phase === PHASE.PREP || this.phase === PHASE.WARMUP || this.training;
+    // without money, weapons can be changed until the round goes live, in training at any time
+    const L = p.loadout, open = !this.economy && (this.phase === PHASE.PREP || this.phase === PHASE.WARMUP || this.training);
     if (!this.arena && inp.loadout !== L.primary && (PRIMARIES.includes(inp.loadout) || (this.training && inp.loadout === 'sniper'))) { L.primary = inp.loadout; if (open) this.giveWeapons(p); }
     if (inp.sidearm !== L.sidearm && SIDEARMS.includes(inp.sidearm)) { L.sidearm = inp.sidearm; if (open) p.weapons[1] = this.fresh(L.sidearm); }
     if (typeof inp.yaw === 'number' && Math.abs(inp.yaw) < 1e5) p.yaw = inp.yaw;
@@ -203,26 +226,44 @@ export class Sim {
     if (Array.isArray(inp.pos) && p.alive && (p.tpAck === undefined || p.tpAck === (p.tpSeq || 0))) this.acceptMove(p, inp.pos, inp.h);
   }
 
+  // People move on their own computer, so their game feels immediate. The server checks that the result is possible: not faster than
+  // running, not through walls, not higher than a jump and a climb, and not in the air for longer than those take.
   acceptMove(p, pos, hIn) {
     const [x, y, z] = pos;
-    if (![x, y, z].every((v) => typeof v === 'number' && isFinite(v))) return;
-    const frozen = this.isFrozen();
-    const el = Math.max(0.016, this.time - p.lastMoveTime);
-    const maxD = frozen ? 0.05 : PLAYER.runSpeed * 1.15 * 1.35 * Math.min(el, 1) + 0.35;
-    const d = Math.hypot(x - p.x, z - p.z);
-    const h = Math.max(PLAYER.proneHeight, Math.min(PLAYER.height, +hIn || PLAYER.height));
-    let bad = d > maxD || y < -0.1 || y > 6 || this.world.overlapsBody(x, y + 0.05, z, PLAYER.radius - 0.08, h - 0.1);
-    if (this.phase === PHASE.PREP && Math.hypot(x - p.sx, z - p.sz) > 0.3) bad = true;      // small steps must not add up
-    if (bad) {
-      this.emit({ e: 'tp', id: p.id, n: p.tpSeq = (p.tpSeq || 0) + 1, x: r2(p.x), y: r2(p.y), z: r2(p.z) });
-      p.lastMoveTime = this.time;
-      return;
+    if (![x, y, z].every((v) => typeof v === 'number' && isFinite(v)) || this.phase === PHASE.MATCH_END) return;
+    const now = this.clock(), h = Math.max(PLAYER.proneHeight, Math.min(PLAYER.height, +hIn || PLAYER.height)), d = Math.hypot(x - p.x, z - p.z);
+    let ok = y > -0.1 && y < 6, ground = p.onGround;
+    if (this.isFrozen()) ok &&= d <= 0.05 && (this.phase !== PHASE.PREP || Math.hypot(x - p.sx, z - p.sz) <= 0.3);      // small steps must not add up
+    else if (!this.trust) {
+      const cost = d * (h < 0.8 ? 2.5 : h < 1.25 && p.onGround ? 1.6 : 1); ok &&= cost <= p.reach + 0.05; if (ok) p.reach -= cost;
+      ok &&= d <= 0.3 || this.passable(p, x, y, z, h);
     }
-    p.x = x; p.y = y; p.z = z;
-    p.height = h;
+    ok &&= !this.world.overlapsBody(x, y + 0.05, z, PLAYER.radius - 0.08, h - 0.1);
+    if (ok) {
+      ground = this.standing(x, y, z);
+      if (ground) { p.groundY = Math.max(0, y); p.airT = 0; } else if (!this.trust) {
+        if (y > p.groundY + (now < p.heavy ? 0.3 : RISE)) ok = false; else if (p.airT > AIRTIME) { ok = false; this.settle(p); p.heavy = now + 5; }      // nobody hovers, and who tried stays down for a while
+      }
+    }
+    if (!ok) return this.emit({ e: 'tp', id: p.id, n: p.tpSeq = (p.tpSeq || 0) + 1, x: r2(p.x), y: r2(p.y), z: r2(p.z) });
+    p.x = x; p.y = y; p.z = z; p.height = h; p.onGround = ground;
     stanceFromHeight(p);
-    p.lastMoveTime = this.time;
   }
+
+  // a new place: the movement checks start over
+  landed(p) { p.heardAt = this.clock(); p.reach = SLACK; p.airT = p.heavy = 0; p.groundY = p.y; p.onGround = true; }
+
+  // Something underfoot: the ground, or a box that ends just below the feet.
+  standing(x, y, z) { const r = PLAYER.radius + 0.01; return y <= 0.03 || this.world.query(x - r, y - 0.06, z - r, x + r, y + 0.03, z + r, (b) => b.y1 <= y + 0.03); }
+
+  // A long step (slow computers and lost packets make them) has to have a clear way, straight or around one corner.
+  passable(p, x, y, z, h) {
+    const at = Math.max(p.y, y) + h * 0.55, W = this.world, free = (ax, az, bx, bz) => W.los(ax, at, az, bx, at, bz);
+    return free(p.x, p.z, x, z) || (free(p.x, p.z, x, p.z) && free(x, p.z, x, z)) || (free(p.x, p.z, p.x, z) && free(p.x, z, x, z));
+  }
+
+  // Down to whatever is below.
+  settle(p) { const s = { x: p.x, y: p.y, z: p.z, vx: 0, vy: 0, vz: 0, onGround: false, height: p.height }; for (let i = 0; i < 40 && !s.onGround; i++) this.world.moveBody(s, 0, -0.2, 0); p.y = s.y; p.groundY = s.y; p.airT = 0; p.onGround = true; }
 
   // Freeze time: until the round goes live nobody leaves their spawn. Looking, crouching and choosing weapons still work.
   isFrozen() { return isFrozen(this.phase); }
@@ -283,6 +324,7 @@ export class Sim {
 
     this.updateBullets();
     this.updateNades();
+    if (this.zones.length) this.updateZones();
     this.updateCharges();
     if (this.training) this.updateTraining(); else this.updateObjective();
     this.recordHistory();
@@ -317,16 +359,16 @@ export class Sim {
   startRound() {
     this.round++;
     this.phase = PHASE.PREP;
-    this.phaseEnd = this.time + (this.arena ? TIMING.pick : TIMING.prep);
+    this.phaseEnd = this.time + (this.arena ? TIMING.pick : this.economy ? TIMING.shop : TIMING.prep);
     this.world.resetWalls();
     this.nav.rebuild();
     this.device = null;
     this.charges = [];
-    this.bullets = []; this.nades = [];
+    this.bullets = []; this.nades = []; this.zones = [];
     this.attackSite = Math.random() < 0.5 ? 'A' : 'B';
     const counters = { atk: 0, def: 0 };
     for (const id of this.order) {
-      const p = this.players.get(id);
+      const p = this.players.get(id), lived = p.alive && !this.newHalf;
       const side = this.sideOf(p);
       const spawns = this.map.spawns[side];
       const i = counters[side]++;
@@ -348,17 +390,18 @@ export class Sim {
       p.alive = true; p.hp = PLAYER.maxHp;
       p.act = null; p.vault = null; p.shots.length = 0; p.ads = 0;
       p.velX = p.velZ = p.speed = 0;
-      p.frags = LIMITS.frags; p.flashes = LIMITS.flashes; p.nadeNext = 0; p.cook = 0; p.letGo = false; p.nadeAim = null;
+      if (!this.economy) p.bag = { ...LIMITS.nades }; p.nadeNext = 0; p.cook = 0; p.letGo = false; p.nadeAim = null;
       p.reinforceLeft = side === 'def' && !this.arena ? LIMITS.reinforcePerPlayer : 0;
       p.breachLeft = side === 'atk' && !this.arena ? LIMITS.breachPerPlayer : 0;
-      p.lastMoveTime = this.time;
+      this.landed(p);
       p.lastAttacker = null;
-      if (p.isBot) p.brain.pickLoadout();
-      this.giveWeapons(p);
+      if (this.economy) this.outfit(p, lived); else { if (p.isBot) p.brain.pickLoadout(); this.giveWeapons(p); }
       p.input.slot = p.slot;
       if (p.isBot) p.brain.onRoundStart();
       this.emit({ e: 'tp', id: p.id, n: p.tpSeq = (p.tpSeq || 0) + 1, x: r2(p.x), y: 0, z: r2(p.z), yaw: r3(p.yaw) });
     }
+    if (this.newHalf) this.losses = [0, 0]; this.newHalf = false;
+    if (this.economy) { this.force = [Math.random() < 0.5, Math.random() < 0.5]; for (const p of this.players.values()) if (p.isBot) p.brain.shop(); }      // once everybody's money is known
     this.emit({ e: 'round', n: this.round, sides: this.teamSide.slice(), site: null });
     this.emit({ e: 'reset' });
     this.emit({ e: 'phase', phase: this.phase });
@@ -376,9 +419,9 @@ export class Sim {
     let at = null;
     if (p.isBot) at = this.targetSpot(p);
     else { const L = this.map.spawns.atk; at = L[Math.floor(Math.random() * L.length)]; }
-    Object.assign(p, { x: at[0], z: at[1], y: 0, vx: 0, vy: 0, vz: 0, crouch: 0, prone: 0, height: PLAYER.height, lean: 0, px: at[0], pz: at[1], sx: at[0], sz: at[1], tag: 0, slow: 0, velX: 0, velZ: 0, speed: 0, alive: true, hp: PLAYER.maxHp, act: null, vault: null, ads: 0, cook: 0, letGo: false, nadeAim: null, nadeNext: 0, frags: LIMITS.frags, flashes: LIMITS.flashes, breachLeft: p.isBot ? 0 : LIMITS.breachPerPlayer, reinforceLeft: 0, lastMoveTime: this.time, pitch: 0 });
-    p.shots.length = 0;
-    const foe = [...this.players.values()].find((q) => q.isBot !== p.isBot), to = foe && p.isBot ? foe : { x: 0, z: 0 };
+    Object.assign(p, { x: at[0], z: at[1], y: 0, vx: 0, vy: 0, vz: 0, crouch: 0, prone: 0, height: PLAYER.height, lean: 0, px: at[0], pz: at[1], sx: at[0], sz: at[1], tag: 0, slow: 0, velX: 0, velZ: 0, speed: 0, alive: true, hp: PLAYER.maxHp, act: null, vault: null, ads: 0, cook: 0, letGo: false, nadeAim: null, nadeNext: 0, breachLeft: p.isBot ? 0 : LIMITS.breachPerPlayer, reinforceLeft: 0, pitch: 0 });
+    p.bag = { ...LIMITS.nades }; p.shots.length = 0; this.landed(p);
+    const foe = this.who((q) => q.isBot !== p.isBot), to = foe && p.isBot ? foe : { x: 0, z: 0 };
     p.yaw = Math.atan2(-(to.x - p.x), -(to.z - p.z));
     if (p.isBot) p.brain.pickLoadout();
     this.giveWeapons(p); p.input.slot = p.slot;
@@ -388,7 +431,7 @@ export class Sim {
 
   // A place for the next target: a fair distance from the player. Targets that don't shoot appear where they can be seen, the others out of sight.
   targetSpot(p) {
-    const me = [...this.players.values()].find((q) => !q.isBot) || { x: 0, y: 0, z: 0 }, fight = this.opts.drill === 'fight', [x0, z0, x1, z1] = this.map.bounds;
+    const me = this.who((q) => !q.isBot) || { x: 0, y: 0, z: 0 }, fight = this.opts.drill === 'fight', [x0, z0, x1, z1] = this.map.bounds;
     let best = null, bs = -Infinity;
     for (let i = 0; i < 60; i++) {
       const x = x0 + 1 + Math.random() * (x1 - x0 - 2), z = z0 + 1 + Math.random() * (z1 - z0 - 2);
@@ -407,18 +450,42 @@ export class Sim {
       if (!p.alive) { if (this.time > (p.diedAt || 0) + (p.isBot ? 1.6 : 2.6)) this.respawn(p); continue; }
       if (p.isBot) continue;
       for (const w of p.weapons) if (w) w.reserve = WEAPONS[w.id].reserve;                                // endless ammunition
-      if (this.time > p.nadeNext + 2 && !p.cook) { p.frags = LIMITS.frags; p.flashes = LIMITS.flashes; p.breachLeft = LIMITS.breachPerPlayer; }
+      if (this.time > p.nadeNext + 2 && !p.cook) { p.bag = { ...LIMITS.nades }; p.breachLeft = LIMITS.breachPerPlayer; }
       if (p.hp < PLAYER.maxHp && this.time > p.lastHurtTime + 4) p.hp = Math.min(PLAYER.maxHp, p.hp + 1);
     }
   }
 
-  // what a player holds: a gun, or a grenade in slots 2 and 3
+  // ───────────── money (see economy.js)
+  gearOf(p) { return { w0: p.weapons[0]?.id || null, w1: p.weapons[1].id, bag: { ...p.bag }, vest: p.vest, kit: p.kit }; }
+  // the start of a round: who survived the last one keeps everything and gets full magazines, the others have a pistol
+  outfit(p, lived) {
+    if (this.newHalf) p.money = startMoney(this.opts.roundsToWin);
+    const e = lived ? this.gearOf(p) : bare(); this.wear(p, e); p.had = { ...e, bag: { ...e.bag }, money: p.money }; p.slot = e.w0 ? 0 : 1; p.lastGun = p.slot; p.rack = {};
+    p.reloadEnd = 0; p.nextFire = 0; p.switchEnd = 0; p.bloom = 0; p.cook = 0;
+  }
+  wear(p, e) { p.weapons = [e.w0, e.w1].map((id, i) => (!id ? null : p.weapons[i]?.id === id && this.phase !== PHASE.PREP ? p.weapons[i] : this.fresh(id))); p.bag = { ...e.bag }; p.vest = e.vest; p.kit = e.kit; }
+  // Freeze time only. back = true returns something bought in this freeze time.
+  buy(id, what, back = false) {
+    const p = this.players.get(id); if (!this.economy || this.phase !== PHASE.PREP || !p?.alive || !p.had || typeof what !== 'string') return false;
+    const e = trade(p.had, this.gearOf(p), what, !!back, this.sideOf(p)); if (!e) return false; const left = p.had.money - spent(p.had, e); if (left < 0) return false;
+    this.wear(p, e); p.money = left; if (!p.weapons[p.slot]) p.slot = p.lastGun = p.input.slot = 1; return true;
+  }
+  pay(p, n) { if (this.economy) p.money = Math.max(0, Math.min(MONEY.max, p.money + n)); }
+  // everybody's money for the round that has just ended
+  payday(team, reason) {
+    const device = reason === 'detonated' || reason === 'defused', planted = this.device && reason === 'defused';
+    if (team < 0) { for (const p of this.players.values()) this.pay(p, MONEY.loss[0]); return; }
+    const lost = MONEY.loss[Math.min(MONEY.loss.length - 1, this.losses[1 - team])]; this.losses[1 - team]++; this.losses[team] = Math.max(0, this.losses[team] - 1);
+    for (const p of this.players.values()) this.pay(p, p.team === team ? (device ? MONEY.winDevice : MONEY.win) : lost + (planted ? MONEY.plantLost : 0));
+  }
+
+  // what a player holds: a gun, or a grenade in slots 2 to 5
   inHand(p) { return p.act?.type === 'plant' ? 'device' : NADE_SLOTS[p.slot] || p.weapons[p.slot]?.id || 'pistol'; }
   fresh(id) { const w = WEAPONS[id]; return { id, mag: w.mag, reserve: w.reserve }; }
 
   giveWeapons(p) {
-    const pistol = this.fresh(p.loadout.sidearm);
-    if (this.arena) {
+    const pistol = this.fresh(this.economy ? 'pistol' : p.loadout.sidearm); p.rack = {};
+    if (this.arena || this.economy) {
       // arena: start with a sidearm, grab a primary from the table
       p.weapons = [null, pistol];
       p.slot = 1;
@@ -433,8 +500,7 @@ export class Sim {
   // Arena: take a weapon from the table.
   pickWeapon(p, id) {
     if (!ARENA_WEAPONS.includes(id)) return;
-    const def = WEAPONS[id];
-    p.weapons[0] = { id, mag: def.mag, reserve: def.reserve };
+    p.weapons[0] = p.rack[id] ||= this.fresh(id);             // putting a gun back and taking it again does not refill it
     p.slot = 0; p.input.slot = 0;
     p.reloadEnd = 0; p.lastGun = 0;
     p.switchEnd = this.time + 0.6;
@@ -449,6 +515,7 @@ export class Sim {
   endRoundTeam(team, reason) {
     if (this.phase !== PHASE.ACTION && this.phase !== PHASE.PREP) return;
     if (team >= 0) this.score[team]++;
+    if (this.economy) this.payday(team, reason);
     this.phase = PHASE.ROUND_END;
     this.phaseEnd = this.time + TIMING.roundEnd;
     this.emit({ e: 'roundEnd', team, side: team >= 0 ? this.teamSide[team] : null, reason, score: this.score.slice() });
@@ -474,17 +541,17 @@ export class Sim {
   }
 
   nextRoundOrEnd() {
-    const rtw = this.opts.roundsToWin;
-    if (this.score[0] >= rtw || this.score[1] >= rtw) {
+    const rtw = this.opts.roundsToWin, [a, b] = this.score;
+    if (a >= rtw || b >= rtw || this.round >= rtw * 2 + 1) {      // drawn rounds count for nobody, so the match also ends after a fixed number of rounds
       this.phase = PHASE.MATCH_END;
-      this.winner = this.score[0] >= rtw ? 0 : 1;
+      this.winner = a === b ? -1 : a > b ? 0 : 1;
       this.phaseEnd = Infinity;
       this.emit({ e: 'matchEnd', winner: this.winner, score: this.score.slice(), roster: this.roster() });
       this.emit({ e: 'phase', phase: this.phase });
       return;
     }
     if (this.round === rtw - 1) {
-      this.teamSide.reverse();
+      this.teamSide.reverse(); this.newHalf = true;
       this.emit({ e: 'swap', sides: this.teamSide.slice() });
     }
     this.startRound();
@@ -569,8 +636,8 @@ export class Sim {
   updateWeapon(p) {
     const I = p.input, t = this.time;
     // weapon switch (also covers an empty hand in arena mode). With the pin pulled there is no way back.
-    const nade = NADE_SLOTS[I.slot], can = nade ? (nade === 'frag' ? p.frags : p.flashes) > 0 : !!p.weapons[I.slot];
-    if (NADE_SLOTS[p.slot] && !p.cook && (NADE_SLOTS[p.slot] === 'frag' ? p.frags : p.flashes) <= 0 && t >= p.switchEnd && !can) I.slot = p.lastGun;      // thrown: back to the gun
+    const nade = NADE_SLOTS[I.slot], can = nade ? p.bag[nade] > 0 : !!p.weapons[I.slot];
+    if (NADE_SLOTS[p.slot] && !p.cook && p.bag[NADE_SLOTS[p.slot]] <= 0 && t >= p.switchEnd && !can) I.slot = p.lastGun;      // thrown: back to the gun
     if (I.slot !== p.slot && !p.cook && (NADE_SLOTS[I.slot] ? can : p.weapons[I.slot])) {
       p.slot = I.slot; if (p.slot < 2) p.lastGun = p.slot;
       p.reloadEnd = 0; p.shots.length = 0; p.ads = 0;
@@ -615,7 +682,7 @@ export class Sim {
     while (p.shots.length) {
       if (t < p.nextFire - DT * 2.5) return;           // too early: keep it queued
       const [seq, yaw, pitch, vt] = p.shots.shift();
-      const rewind = vt ? Math.max(0, Math.min(30, this.tick - vt)) : 0;
+      const rewind = vt ? Math.max(0, Math.min(30, p.lag === undefined ? 30 : Math.ceil(p.lag * 0.06) + 12, this.tick - vt)) : 0;      // no further back than the connection explains
       if (!this.tryFire(p, ws, def, interval, yaw, pitch, rewind, seq)) { p.shots.length = 0; return; }
     }
   }
@@ -634,7 +701,7 @@ export class Sim {
   }
 
   spreadFor(p, def) {
-    const s = shotSpread(def, { ads: p.ads, speed: p.speed, air: !p.onGround && p.isBot, crouch: p.crouch, prone: p.prone, bloom: p.bloom, walk: p.input.walk });
+    const s = shotSpread(def, { ads: p.ads, speed: p.speed, air: !p.onGround, crouch: p.crouch, prone: p.prone, bloom: p.bloom, walk: p.input.walk });
     return p.isBot ? s * p.brain.L.spreadMult : s;
   }
 
@@ -684,7 +751,8 @@ export class Sim {
       const ph = this.raycastPlayers(b.p, b.x, b.y, b.z, dx, dy, dz, limit, b.rewind);
       if (ph) {
         const head = ph.zone === 'head';
-        const dmg = b.def.damage * b.mult * this.falloff(b.def, b.dist + ph.t) * (head ? b.def.headMult : ZONES[ph.zone]);
+        let dmg = b.def.damage * b.mult * this.falloff(b.def, b.dist + ph.t) * (head ? b.def.headMult : ZONES[ph.zone]);
+        if (ph.zone === 'chest' || ph.zone === 'stomach') dmg = this.armoured(ph.p, dmg);
         this.impact(b, b.x + dx * ph.t, b.y + dy * ph.t, b.z + dz * ph.t, -dx, 0, -dz, 1, -1);
         this.damage(ph.p, dmg, b.p, b.def.id, head);
         return false;
@@ -725,11 +793,7 @@ export class Sim {
 
   // where was q when the shooter pulled the trigger (lag compensation)
   hitboxOf(q, rewind) {
-    if (rewind > 0 && this.history.length) {
-      const h = this.history[Math.max(0, this.history.length - rewind)];
-      const hs = h && h.ps.get(q.id);
-      if (hs) return hs;
-    }
+    if (rewind > 0) { const t = this.tick - rewind, h = q.hist[t % HISTORY]; if (h && h.tick === t) return h; }
     return q;
   }
 
@@ -750,21 +814,19 @@ export class Sim {
       const lx = rx * cs - rz * sn, lz = rx * sn + rz * cs;
       const ldx = dx * cs - dz * sn, ldz = dx * sn + dz * cs;
       const h = s.height, L = (s.lean || 0) * PLAYER.leanDist;
-      let t = Infinity, zone = null;
-      const box = (x0, y0, z0, x1, y1, z1, name) => {
-        const k = slab(lx, ry, lz, ldx, dy, ldz, x0, y0, z0, x1, y1, z1);
-        if (k >= 0 && k < t) { t = k; zone = name; }
-      };
+      let t = Infinity, zone = null, k;
       const prone = (s.prone || 0) > 0.5;
       const hs = prone ? raySphere(lx, ry, lz, ldx, dy, ldz, 0, 0.34, -0.5, 0.14)
         : raySphere(lx, ry, lz, ldx, dy, ldz, L, h - 0.15 - Math.abs(s.lean || 0) * 0.08, -0.04, 0.135);
       if (prone) {
-        box(-0.24, 0, -0.38, 0.24, 0.36, 0.15, 'chest'); box(-0.22, 0, 0.15, 0.22, 0.32, 0.4, 'stomach'); box(-0.2, 0, 0.4, 0.2, 0.26, 1.25, 'leg');
+        k = slab(lx, ry, lz, ldx, dy, ldz, -0.24, 0, -0.38, 0.24, 0.36, 0.15); if (k >= 0) { t = k; zone = 'chest'; }
+        k = slab(lx, ry, lz, ldx, dy, ldz, -0.22, 0, 0.15, 0.22, 0.32, 0.4); if (k >= 0 && k < t) { t = k; zone = 'stomach'; }
+        k = slab(lx, ry, lz, ldx, dy, ldz, -0.2, 0, 0.4, 0.2, 0.26, 1.25); if (k >= 0 && k < t) { t = k; zone = 'leg'; }
       } else {
         const c = s.crouch ?? Math.max(0, (PLAYER.height - h) / 0.6);
-        box(L * 0.6 - 0.23, h * 0.62, -0.19, L * 0.6 + 0.23, h - 0.27, 0.17, 'chest');
-        box(L * 0.25 - 0.21, h * 0.5, -0.17, L * 0.25 + 0.21, h * 0.62, 0.16, 'stomach');
-        box(-0.19, 0, -0.16 - c * 0.18, 0.19, h * 0.5, 0.16 + c * 0.1, 'leg');
+        k = slab(lx, ry, lz, ldx, dy, ldz, L * 0.6 - 0.23, h * 0.62, -0.19, L * 0.6 + 0.23, h - 0.27, 0.17); if (k >= 0) { t = k; zone = 'chest'; }
+        k = slab(lx, ry, lz, ldx, dy, ldz, L * 0.25 - 0.21, h * 0.5, -0.17, L * 0.25 + 0.21, h * 0.62, 0.16); if (k >= 0 && k < t) { t = k; zone = 'stomach'; }
+        k = slab(lx, ry, lz, ldx, dy, ldz, -0.19, 0, -0.16 - c * 0.18, 0.19, h * 0.5, 0.16 + c * 0.1); if (k >= 0 && k < t) { t = k; zone = 'leg'; }
       }
       if (hs >= 0 && hs <= t + 0.03) { t = hs; zone = 'head'; }
       if (t < maxT && (!best || t < best.t)) best = { p: q, t, zone };
@@ -773,12 +835,11 @@ export class Sim {
   }
 
   recordHistory() {
-    const ps = new Map();
     for (const p of this.players.values()) {
-      if (p.alive) ps.set(p.id, { id: p.id, x: p.x, y: p.y, z: p.z, height: p.height, lean: p.lean, yaw: p.yaw, prone: p.prone, crouch: p.crouch });
+      if (!p.alive) continue;
+      const h = p.hist[this.tick % HISTORY] ||= {}; h.tick = this.tick;
+      h.x = p.x; h.y = p.y; h.z = p.z; h.height = p.height; h.lean = p.lean; h.yaw = p.yaw; h.prone = p.prone; h.crouch = p.crouch;
     }
-    this.history.push({ tick: this.tick, ps });
-    if (this.history.length > 40) this.history.shift();
   }
 
   damage(victim, amount, attacker, weapon, head) {
@@ -789,7 +850,7 @@ export class Sim {
     victim.lastHurtTime = this.time;
     victim.tag = Math.min(1, (victim.tag || 0) + amount / 60);     // hits slow you down
     if (attacker) victim.lastAttacker = attacker.id;
-    this.emit({ e: 'hit', a: attacker ? attacker.id : null, v: victim.id, d: amount, h: head ? 1 : 0, hp: Math.max(0, victim.hp) });
+    this.emit({ e: 'hit', a: attacker ? attacker.id : null, v: victim.id, d: amount, h: head ? 1 : 0, k: victim.hp <= 0 ? 1 : 0 });
     if (victim.brain && attacker) victim.brain.onHurt(attacker);
     if (victim.hp <= 0) {
       victim.hp = 0;
@@ -798,13 +859,16 @@ export class Sim {
       if (victim.cook) this.throwNade(victim, 0.6);                 // it slips out of the hand, still live
       if (this.phase === PHASE.ACTION) victim.deaths++;           // a blast after the round is decided does not count
       if (attacker && attacker !== victim) {
-        if (attacker.team !== victim.team) { attacker.kills++; attacker.score += 100 + (head ? 25 : 0); }
-        else attacker.score -= 100;
+        if (attacker.team !== victim.team) { attacker.kills++; attacker.score += 100 + (head ? 25 : 0); this.pay(attacker, bounty(weapon)); }
+        else { attacker.score -= 100; this.pay(attacker, -300); }
       }
       this.emit({ e: 'kill', a: attacker ? attacker.id : null, v: victim.id, w: weapon, h: head ? 1 : 0 });
       this.emit({ e: 'roster', list: this.roster() });
     }
   }
+
+  // body armour takes its share and wears out
+  armoured(q, dmg) { if (q.vest <= 0) return dmg; const take = Math.min(q.vest / VEST.wear, dmg) * (1 - VEST.keep); q.vest = Math.max(0, Math.round(q.vest - dmg * VEST.wear)); return dmg - take; }
 
   damagePanel(b, amount) {
     if (!b.alive) return;
@@ -900,18 +964,22 @@ export class Sim {
       p.act = { type, target, start: this.time };
       p.reloadEnd = 0;
     }
-    const need = type === 'plant' ? TIMING.plantTime : type === 'defuse' ? TIMING.defuseTime : TIMING.reinforceTime;
+    const need = type === 'plant' ? TIMING.plantTime : type === 'defuse' ? (p.kit ? KIT_TIME : TIMING.defuseTime) : TIMING.reinforceTime;
     p.act.prog = Math.min(1, (this.time - p.act.start) / need);
+    if (type === 'reinforce' && p.act.prog >= 1) {              // the plates wait until nobody stands in the gap
+      const w = this.world.walls[target], r = PLAYER.radius;
+      if (this.who((q) => q.alive && q.x + r > w.min[0] && q.x - r < w.max[0] && q.z + r > w.min[2] && q.z - r < w.max[2] && q.y < w.max[1] && q.y + q.height > w.min[1])) p.act.prog = 0.99;
+    }
     if (p.act.prog >= 1) {
       if (type === 'plant') {
         // set down in front of the planter, against the wall if there is one
         const f = forward(p.yaw, 0), wh = this.world.raycast(p.x, p.y + 0.25, p.z, f[0], 0, f[2], 0.85), k = wh ? Math.max(0, wh.t - 0.3) : 0.55, dx = r2(p.x + f[0] * k), dz = r2(p.z + f[2] * k);
         this.device = { state: 'planted', x: dx, y: p.y, z: dz, yaw: r2(p.yaw), site: target, explodeAt: this.time + TIMING.deviceTimer, planter: p.id };
-        p.score += 50;
+        p.score += 50; this.pay(p, MONEY.plant);
         this.emit({ e: 'plant', id: p.id, site: target, x: dx, y: r2(p.y), z: dz });
       } else if (type === 'defuse') {
         this.device.state = 'defused';
-        p.score += 50;
+        p.score += 50; this.pay(p, MONEY.defuse);
         this.emit({ e: 'defuse', id: p.id });
         this.endRound('def', 'defused');
       } else if (type === 'reinforce') {
@@ -930,7 +998,7 @@ export class Sim {
     const I = p.input, t = this.time, type = NADE_SLOTS[p.slot];
     if (I.cookSeq > p.lastCookSeq) {
       p.lastCookSeq = I.cookSeq;
-      if (type && !p.cook && (type === 'frag' ? p.frags : p.flashes) > 0 && t >= p.switchEnd - 0.12 && t >= p.nadeNext && !p.act && this.phase === PHASE.ACTION) {
+      if (type && !p.cook && p.bag[type] > 0 && t >= p.switchEnd - 0.12 && t >= p.nadeNext && !p.act && this.phase === PHASE.ACTION) {
         p.cook = t; p.letGo = false;
         this.emit({ e: 'cook', id: p.id, k: type });
       }
@@ -944,7 +1012,7 @@ export class Sim {
     } else if (p.letGo && t - p.cook >= NADES.windup) this.throwNade(p);
   }
 
-  spend(p, type) { p[type === 'frag' ? 'frags' : 'flashes']--; p.cook = 0; p.letGo = false; p.nadeNext = this.time + NADES.cooldown; p.switchEnd = Math.max(p.switchEnd, this.time + 0.35); }
+  spend(p, type) { p.bag[type]--; p.cook = 0; p.letGo = false; p.nadeNext = this.time + NADES.cooldown; p.switchEnd = Math.max(p.switchEnd, this.time + 0.35); }
 
   throwNade(p, speed = NADES.throwSpeed) {
     const type = NADE_SLOTS[p.slot], at = p.cook + NADES[type].fuse, aim = p.nadeAim;
@@ -959,7 +1027,8 @@ export class Sim {
     if (!this.nades.length) return;
     const hit = (n) => this.emit({ e: 'clink', x: r2(n.x), y: r2(n.y), z: r2(n.z) });
     this.nades = this.nades.filter((n) => {
-      if (this.time >= n.at) { this.popNade(n); return false; }
+      const over = this.time - n.at, moving = n.type === 'smoke' && over < 1.5 && Math.hypot(n.vx, n.vy, n.vz) > 1;      // a smoke grenade first comes to rest
+      if ((over >= 0 && !moving) || (n.type === 'fire' && n.down)) { this.popNade(n); return false; }
       stepNade(this.world, n, DT, hit);
       return true;
     });
@@ -980,12 +1049,20 @@ export class Sim {
         this.damage(q, spec.damage * Math.pow(k, 1.35) * (mate ? 0.3 : 1), owner, 'frag', false);
       }
       this.blast(n.x, n.y, n.z, spec.wall);
+    } else if (n.type === 'smoke') {
+      const x = r3(n.x), y = r3(n.y), zz = r3(n.z), z = { id: n.id, kind: 0, x, y, z: zz, at: -1e9, end: this.tick + Math.round(SMOKE.life / DT), ...smokeCells(this.world, this.map.bounds, x, y, zz) };
+      if (z.cells.length) { this.zones.push(z); for (const f of this.zones) if (f.kind && this.inSmoke(f.x, f.cells[0][1] + 0.3, f.z, z)) f.end = Math.min(f.end, this.tick + 20); z.at = this.tick; }      // smoke smothers fire
+      this.emit({ e: 'smoke', n: n.id, x: r2(n.x), y: r2(n.y), z: r2(n.z) });
+    } else if (n.type === 'fire') {
+      const cells = this.zones.some((s) => !s.kind && s.end - this.tick > 90 && this.inSmoke(n.x, n.y + 0.2, n.z, s)) ? [] : fireCells(this.world, r3(n.x), r3(n.y), r3(n.z));
+      if (cells.length) this.zones.push({ id: n.id, kind: 1, x: r3(n.x), y: r3(n.y), z: r3(n.z), at: this.tick, end: this.tick + Math.round(FIRE.life / DT), cells, owner: n.owner, team: n.team });
+      this.emit({ e: 'fire', n: n.id, x: r2(n.x), y: r2(n.y), z: r2(n.z), ok: cells.length ? 1 : 0 });
     } else {
       const v = [];
       for (const q of this.players.values()) {
         if (!q.alive) continue;
         const e = eyePos(this.world, q), dx = n.x - e[0], dy = n.y - e[1], dz = n.z - e[2], d = Math.hypot(dx, dy, dz);
-        if (d > spec.radius || !this.world.los(e[0], e[1], e[2], n.x, n.y + 0.1, n.z)) continue;
+        if (d > spec.radius || !this.sight(e[0], e[1], e[2], n.x, n.y + 0.1, n.z)) continue;
         const f = forward(q.yaw, q.pitch), facing = (dx * f[0] + dy * f[1] + dz * f[2]) / Math.max(0.01, d);
         const dur = spec.blind * (1 - 0.6 * d / spec.radius) * (facing > 0.35 ? 1 : facing > -0.2 ? 0.55 : 0.2);
         if (q.brain) q.brain.blindUntil = this.time + dur * 0.9;
@@ -993,6 +1070,36 @@ export class Sim {
       }
       this.emit({ e: 'flash', n: n.id, x: r2(n.x), y: r2(n.y), z: r2(n.z), v });
     }
+  }
+
+  // ───────────── smoke and fire
+  updateZones() {
+    const t = this.tick; if (this.zones.some((z) => t >= z.end)) this.zones = this.zones.filter((z) => t < z.end);
+    if (t % FIRE.every) return;
+    for (const z of this.zones) {
+      if (!z.kind) continue; const owner = this.players.get(z.owner) || null;
+      for (const q of this.players.values()) if (q.alive && this.burning(q.x, q.y, q.z, 0, z)) this.damage(q, FIRE.damage * (q.team === z.team && q.id !== z.owner ? 0.3 : 1), owner, 'fire', false);
+    }
+  }
+  // does the ground burn here? more: metres of extra distance to keep
+  burning(x, y, z, more = 0, only = null) {
+    const r = FIRE.reach + more; for (const f of this.zones) { if (!f.kind || (only && f !== only) || Math.abs(x - f.x) > 8 || Math.abs(z - f.z) > 8) continue; const far = (this.tick - f.at) * DT / FIRE.grow * 5; for (const c of f.cells) if (c[3] <= far && Math.abs(c[0] - x) < r && Math.abs(c[2] - z) < r && y > c[1] - 0.4 && y < c[1] + 1.1) return f; }
+    return null;
+  }
+  inSmoke(x, y, z, s) {
+    const S = SMOKE.cell, b = this.map.bounds, i = Math.floor((x - b[0]) / S), j = Math.floor(y / S), k = Math.floor((z - b[1]) / S); if (i < 0 || j < 0 || k < 0 || i >= s.nx || j >= s.ny || k >= s.nz) return false;
+    const w = s.way.get((k * s.ny + j) * s.nx + i); return w !== undefined && w <= smokeFront(s, (this.tick - s.at) * DT);
+  }
+  // Can somebody at a see b? Walls and smoke are in the way. The thin edge of a cloud is not, and neither is one that is almost gone.
+  sight(ax, ay, az, bx, by, bz) {
+    if (!this.world.los(ax, ay, az, bx, by, bz)) return false;
+    let thick = 0; for (const s of this.zones) {
+      if (s.kind || s.end - this.tick < SMOKE.fade * 0.6 / DT) continue;
+      const dx = bx - ax, dy = by - ay, dz = bz - az, l = Math.hypot(dx, dy, dz) || 1; let t0 = 0, t1 = 1;      // the part of the line inside the box of the cloud
+      for (const [o, d, a] of [[ax, dx, 0], [ay, dy, 1], [az, dz, 2]]) { if (Math.abs(d) < 1e-6) { if (o < s.min[a] || o > s.max[a]) t1 = -1; continue; } const p = (s.min[a] - o) / d, q = (s.max[a] - o) / d; t0 = Math.max(t0, Math.min(p, q)); t1 = Math.min(t1, Math.max(p, q)); }
+      for (let t = t0 + 0.1 / l; t < t1; t += 0.25 / l) if (this.inSmoke(ax + dx * t, ay + dy * t, az + dz * t, s) && (thick += 0.25) >= SMOKE.block) return false;
+    }
+    return true;
   }
 
   // ───────────── gadgets & melee
@@ -1030,6 +1137,7 @@ export class Sim {
     const eye = eyePos(this.world, p);
     const f = forward(p.yaw, p.pitch);
     this.emit({ e: 'melee', id: p.id });
+    if (this.isFrozen()) return;                              // before the round is live a swing does nothing
     const wh = this.world.raycast(eye[0], eye[1], eye[2], f[0], f[1], f[2], MELEE.range);
     const ph = this.raycastPlayers(p, eye[0], eye[1], eye[2], f[0], f[1], f[2], wh ? wh.t : MELEE.range, 0);
     if (ph) {
@@ -1080,7 +1188,7 @@ export class Sim {
         ck: p.cook ? r2(Math.max(0.01, NADES[NADE_SLOTS[p.slot]].fuse - (this.time - p.cook))) : 0, m: w ? w.mag : 0, r: w ? w.reserve : 0,
         rl: p.reloadEnd ? 1 : 0, ads: p.ads > 0.5 ? 1 : 0, sp: r2(p.speed), cr: p.input.walk ? 1 : 0,
         act: p.act ? p.act.type : null, ap: p.act ? r2(p.act.prog || 0) : 0,
-        rf: p.reinforceLeft, br: p.breachLeft, pr: p.loadout.primary, fg: p.frags, fl: p.flashes,
+        rf: p.reinforceLeft, br: p.breachLeft, pr: p.loadout.primary, fg: p.bag.frag, fl: p.bag.flash, sm: p.bag.smoke, fi: p.bag.fire, kt: p.kit ? 1 : 0, vs: p.vest, mo: p.money,
       });
     }
     const d = this.device;
@@ -1088,9 +1196,9 @@ export class Sim {
       t: 's', tick: this.tick, time: r3(this.time), phase: this.phase,
       pt: this.phaseEnd === Infinity ? 0 : r2(Math.max(0, this.phaseEnd - this.time)),
       round: this.round, score: this.score.slice(), sides: this.teamSide.slice(),
-      dev: d ? { s: d.state, x: r2(d.x), y: r2(d.y), z: r2(d.z), yw: d.yaw, site: d.site, left: r2(Math.max(0, d.explodeAt - this.time)) } : null,
-      nd: this.nades.map((n) => [n.id, n.type === 'frag' ? 0 : 1, r2(n.x), r2(n.y), r2(n.z)]),
-      ch: this.charges.map((c) => ({ id: c.id, left: r2(c.at - this.time) })),
+      dev: d ? { s: d.state, x: r2(d.x), y: r2(d.y), z: r2(d.z), yw: d.yaw, site: d.site, at: Math.round(d.explodeAt / DT), left: r2(Math.max(0, d.explodeAt - this.time)) } : null,
+      nd: this.nades.map((n) => [n.id, NADE_IDS.indexOf(n.type), r2(n.x), r2(n.y), r2(n.z)]),
+      zn: this.zones.map((z) => [z.id, z.kind, r3(z.x), r3(z.y), r3(z.z), z.at, z.end]), sk: this.skins,      // smoke and fire: the screens work out the cells themselves
       ps,
       ev: this.events,
     };

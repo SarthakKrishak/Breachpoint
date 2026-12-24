@@ -4,15 +4,15 @@ export const BINDS = {
   fire: ['Fire', 'Mouse0'], aim: ['Aim down sight', 'Mouse2'], swap: ['Next weapon', 'WheelDown'], prev: ['Previous weapon', 'WheelUp'],
   forward: ['Move forward', 'KeyW'], back: ['Move back', 'KeyS'], left: ['Move left', 'KeyA'], right: ['Move right', 'KeyD'],
   jump: ['Jump / vault', 'Space'], crouch: ['Crouch', 'KeyC'], prone: ['Prone', 'KeyZ'], walk: ['Walk quietly', 'ShiftLeft'],
-  leanL: ['Lean left', 'KeyQ'], leanR: ['Lean right', 'KeyE'], reload: ['Reload', 'KeyR'], use: ['Use (plant, defuse, reinforce, take)', 'KeyF'],
+  leanL: ['Lean (peek) left', 'KeyQ'], leanR: ['Lean (peek) right', 'KeyE'], reload: ['Reload', 'KeyR'], use: ['Use (plant, defuse, reinforce, take)', 'KeyF'],
   gadget: ['Breach charge', 'KeyG'], melee: ['Melee', 'KeyV'], primary: ['Primary weapon', 'Digit1'], secondary: ['Sidearm', 'Digit2'],
-  frag: ['Frag grenade', 'Digit3'], flash: ['Flashbang', 'Digit4'], mode: ['Fire mode', 'KeyX'], loadout: ['Loadout and optics', 'KeyB'], score: ['Scoreboard', 'Tab'],
+  frag: ['Frag grenade', 'Digit3'], flash: ['Flashbang', 'Digit4'], smoke: ['Smoke grenade', 'Digit5'], burn: ['Fire grenade', 'Digit6'], mode: ['Fire mode', 'KeyX'], loadout: ['Buy menu and sights', 'KeyB'], score: ['Scoreboard', 'Tab'],
 };
 export const keyName = (c) => ({ Space: 'Space', ShiftLeft: 'L-Shift', ShiftRight: 'R-Shift', ControlLeft: 'L-Ctrl', ControlRight: 'R-Ctrl', AltLeft: 'L-Alt', Tab: 'Tab', CapsLock: 'Caps', Backquote: '`', Enter: 'Enter', ArrowUp: 'Up', ArrowDown: 'Down', ArrowLeft: 'Left', ArrowRight: 'Right', Mouse0: 'Left mouse', Mouse2: 'Right mouse', Mouse1: 'Middle mouse', Mouse3: 'Mouse 4', Mouse4: 'Mouse 5', WheelUp: 'Wheel up', WheelDown: 'Wheel down' }[c] || c.replace(/^Key|^Digit/, '').replace(/^Numpad/, 'Num '));
 export const BIND_GROUPS = [
   ['Movement', ['forward', 'back', 'left', 'right', 'jump', 'crouch', 'prone', 'walk', 'leanL', 'leanR']],
   ['Combat', ['fire', 'aim', 'reload', 'mode', 'melee', 'primary', 'secondary', 'swap', 'prev']],
-  ['Equipment and match', ['use', 'gadget', 'frag', 'flash', 'loadout', 'score']],
+  ['Equipment and match', ['use', 'gadget', 'frag', 'flash', 'smoke', 'burn', 'loadout', 'score']],
 ];
 
 export class Input {
@@ -35,7 +35,8 @@ export class Input {
       if (!this.enabled || !this.locked) return;
       if (e.button) e.preventDefault(); press('Mouse' + e.button, e);
     });
-    document.addEventListener('mouseup', (e) => { release('Mouse' + e.button); if (this.swallow) setTimeout(() => { this.swallow = 0; }, 60); });
+    // without preventDefault the side buttons would go back a page
+    document.addEventListener('mouseup', (e) => { if (e.button > 2 && (this.enabled || this.swallow)) e.preventDefault(); release('Mouse' + e.button); if (this.swallow) setTimeout(() => { this.swallow = 0; }, 60); });
     // the press that chose a new button must not also click whatever is under the pointer
     for (const ev of ['click', 'auxclick']) document.addEventListener(ev, (e) => { if (performance.now() - (this.swallow || -9999) < 600) { this.swallow = 0; e.preventDefault(); e.stopImmediatePropagation(); } }, true);
     document.addEventListener('contextmenu', (e) => { if (this.enabled || performance.now() - (this.swallow || -9999) < 600) e.preventDefault(); });

@@ -36,9 +36,9 @@ void main() { vec2 n = vC.xy / vC.w * vec2(asp, 1.) / R; vec2 q = n / M; float c
   setLayer(o) { o.traverse((m) => { if (m.isMesh) { m.layers.set(1); m.frustumCulled = false; if (m !== this.lens && m !== this.win) m.renderOrder = -2; } }); }
   resize(aspect) { this.cam.aspect = aspect; this.cam.updateProjectionMatrix(); this.aspect = aspect; for (const m of [this.lens, this.win]) m.material.uniforms.asp.value = aspect; }
 
-  set(id, team, optic) {
-    const key = id + team + optic + handsReady(); this.last = [id, team, optic]; if (this.key === key) return; const same = this.id === id && this.key; this.key = key; this.id = id; if (this.gun) this.hold.remove(this.gun);
-    const g = this.gun = gunMesh(id, optic), U = this.U = g.userData; if (id === 'pistol' && this.p11) this.scanPistol(g, U);
+  set(id, team, optic, skin = null) {
+    const key = id + team + optic + handsReady() + skin; this.last = [id, team, optic, skin]; if (this.key === key) return; const same = this.id === id && this.key; this.key = key; this.id = id; if (this.gun) this.hold.remove(this.gun);
+    const g = this.gun = gunMesh(id, optic, false, skin), U = this.U = g.userData; if (id === 'pistol' && this.p11) this.scanPistol(g, U, skin);
     for (const k of PARTS) if (U[k]) U[k].userData.p = U[k].position.clone(); this.hold.remove(this.screen); if (U.screen) { const [x, y, z, w, h] = U.screen; this.screen.position.set(x, y, z); this.screen.scale.set(w, h, 1); this.hold.add(this.screen); } this.hold.add(g); this.setLayer(g);
     const o = U.optic, r = o.reticle; this.lens.visible = !!U.magnified; this.win.visible = !!U.win; if (r) this.lens.material.uniforms.ret.value = this.win.material.uniforms.ret.value = reticleTexture(r);
     if (U.magnified) { this.hold.add(this.lens); this.lens.scale.setScalar(U.eyeR * 0.985); this.lens.position.set(0, U.axisY, U.eyeZ + 0.004); this.scope.R = this.lens.material.uniforms.R.value = U.eyeR / RELIEF[o.kind] / TV; this.scope.mag = o.mag; }
@@ -46,10 +46,11 @@ void main() { vec2 n = vC.xy / vC.w * vec2(asp, 1.) / R; vec2 q = n / M; float c
     if (handsReady()) { if (!this.arm) { this.arm = new Arms(); this.root.add(this.arm.root); } this.arm.team = team; }
     if (!same) { this.s.sw = 0.5; this.s.re = this.s.act = this.s.pull = this.s.cock = this.s.nade = 0; }
   }
-  scanPistol(g, U) {
+  scanPistol(g, U, skin) {
     g.clear(); const t = new THREE.Group(); t.rotation.y = Math.PI / 2; g.add(t); this.pm ||= this.p11.parts.map((p) => { const u = p.mat.uniforms, m = propMat({ d: u.tD.value, n: u.tN.value, a: u.tA.value }, { ao: 1, vm: true }); return m; });
     const grp = (n, x = 0, y = 0) => { const q = new THREE.Group(); q.name = n; q.position.set(x, y, 0); g.add(q); const i = new THREE.Group(); i.rotation.y = Math.PI / 2; q.add(i); return [q, i]; }, [sl, si] = grp('slide'), [mg, mi] = grp('mag');
-    this.p11.parts.forEach((p, i) => { const m = new THREE.Mesh(p.geo, this.pm[i]); m.userData.shared = true; if (p.name === 'slide') si.add(m); else if (p.name === 'mag') { mi.add(m); m.position.set(0.045, -0.055 - 0.0, 0); } else t.add(m); if (p.name === 'mag') m.position.set(0.1 - 0.05, 0.15 - 0.175, 0); else m.position.set(-0.05, -0.175, 0); });
+    if (skin) { const u = this.pm[this.p11.parts.findIndex((p) => p.name === 'slide')].uniforms; (this.ps ||= {})[skin] ||= propMat({ d: u.tD.value, n: u.tN.value, a: u.tA.value }, { ao: 1, vm: true, skin }); }      // the finish goes on the slide
+    this.p11.parts.forEach((p, i) => { const m = new THREE.Mesh(p.geo, skin && p.name === 'slide' ? this.ps[skin] : this.pm[i]); m.userData.shared = true; if (p.name === 'slide') si.add(m); else if (p.name === 'mag') { mi.add(m); m.position.set(0.045, -0.055 - 0.0, 0); } else t.add(m); if (p.name === 'mag') m.position.set(0.1 - 0.05, 0.15 - 0.175, 0); else m.position.set(-0.05, -0.175, 0); });
     U.slide = sl; U.mag = mg; const b = new THREE.Box3().setFromObject(sl); U.axisY = b.max.y - 0.0005; U.eyeZ = b.max.z - 0.01; U.muzzle = b.min.z - 0.04; U.right = [0, -0.05, 0.055]; U.left = [-0.012, -0.06, 0.03]; U.magAt = [0, -0.12, 0.07]; U.eject = [0.015, 0.045, 0.0];
   }
   fire(def) {
@@ -114,7 +115,7 @@ void main() { vec2 n = vC.xy / vC.w * vec2(asp, 1.) / R; vec2 q = n / M; float c
     if (U.pin) { U.pin.position.x -= out * 0.13; U.pin.position.y += out * 0.02; U.pin.rotation.z = out * 0.7; U.pin.visible = u < 0.9; }
     if (A) {
       put(A.R.p, 0.03, 0.012, 0.086); A.R.f.set(-0.1, -0.12, -1).applyQuaternion(q); A.R.n.set(-1, 0, 0.05).applyQuaternion(q); A.R.pose = 'grip';
-      const F = V(0.82, 0.28, -0.5).normalize(), N = V(0.3, -0.85, 0.1).normalize(), r = this.id === 'flash' ? 0.056 : 0.05; put(A.L.p, -0.028 - out * 0.13, r + out * 0.02, 0); A.L.f.copy(F).applyQuaternion(q); A.L.n.copy(N).applyQuaternion(q); A.L.p.addScaledVector(A.L.f, -0.145).addScaledVector(A.L.n, -0.034); A.L.pose = 'pinch';
+      const F = V(0.82, 0.28, -0.5).normalize(), N = V(0.3, -0.85, 0.1).normalize(), r = U.pinY || (this.id === 'flash' ? 0.056 : 0.05); put(A.L.p, -0.028 - out * 0.13, r + out * 0.02, 0); A.L.f.copy(F).applyQuaternion(q); A.L.n.copy(N).applyQuaternion(q); A.L.p.addScaledVector(A.L.f, -0.145).addScaledVector(A.L.n, -0.034); A.L.pose = 'pinch';
       A.L.p.lerp(V(-0.17, -0.27, -0.3).add(sway), 1 - reach); A.L.f.lerp(V(0.3, 0.5, -0.8), 1 - reach); A.L.n.lerp(V(0.8, -0.2, 0.1), 1 - reach); A.update(0);
     }
   }

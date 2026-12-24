@@ -1,22 +1,18 @@
 // Private room test: node tools/partytest.js [ws://localhost:3000]. Walks through a room's life with plain sockets.
 // Start the server with PUBLIC_URL=http://localhost:3000 so that the test does not open a public tunnel.
-import WebSocket from 'ws';
-import { decodeSnap } from '../shared/protocol.js';
+import { player, wait, until } from './player.mjs';
 
 const url = process.argv[2] || 'ws://localhost:3000';
 let bad = 0;
 const ok = (name, v, extra = '') => { if (!v) bad++; console.log(v ? 'ok  ' : 'FAIL', name, extra); };
-const wait = (ms) => new Promise((r) => setTimeout(r, ms));
-const until = async (f, ms = 6000) => { const t = Date.now(); while (Date.now() - t < ms) { const v = f(); if (v) return v; await wait(20); } return null; };
-async function client(name, key = name) {
-  const ws = new WebSocket(url), c = { name, ws, party: null, match: null, snaps: [], ev: [], gone: '', note: '', at: [], say: (m) => ws.send(JSON.stringify(m)) };
-  c.p = (a, more) => c.say({ t: 'party', a, name, key, ...more });
-  ws.on('message', (d) => {
-    const m = JSON.parse(d);
-    if (m.t === 'rank') c.rank = m; else if (m.t === 'party') c.party = m; else if (m.t === 'partyGone') { c.gone = m.why; c.party = null; } else if (m.t === 'partyNote') c.note = m.text;
-    else if (m.t === 'match') { c.match = m; c.snaps = []; c.ev = []; } else if (m.t === 'S') { c.last = decodeSnap(m); c.snaps.push(c.last.tick); c.at.push(performance.now()); c.ev.push(...c.last.ev); }
-  });
-  await new Promise((r, j) => { ws.on('open', r); ws.on('error', j); });
+async function client(name, key = name, more) {
+  const s = { name, rank: null, party: null, gone: '', note: '', ev: [], at: [] };
+  const c = await player(url, { ...more, on: {
+    rank(m) { s.rank = m; }, party(m) { s.party = m; }, partyGone(m) { s.gone = m.why; s.party = null; }, partyNote(m) { s.note = m.text; },
+    match() { s.ev = []; }, snap(q) { s.at.push(performance.now()); s.ev.push(...q.ev); },
+  } });
+  Object.assign(c, s); for (const k in s) Object.defineProperty(c, k, { get: () => s[k], set: (v) => { s[k] = v; } });
+  c.p = (a, more2) => c.say({ t: 'party', a, name, key, ...more2 });
   return c;
 }
 
@@ -37,6 +33,7 @@ ok('keys are never sent out', !JSON.stringify(b.party).includes('key'));
 a.p('start'); await until(() => a.match && b.match); ok('both enter the same match', a.match.id === b.match?.id && a.match.full.roster.length === 2 && a.match.full.opts.mapId === 'dune');
 a.say({ t: 'ready' }); await wait(4200); ok('waits for the player still loading', a.last.phase === 'warmup' && a.ev.some((e) => e.e === 'wait' && e.n === 1), a.last.phase);
 b.say({ t: 'ready' }); ok('starts once everybody has loaded', await until(() => a.last.phase === 'prep', 7000), a.last.phase);
+const foe = a.last.ps.find((p) => p.id !== a.match.you); ok('nothing about the opponent beyond what can be seen', foe.p0 === null && foe.m === 0 && foe.r === 0 && foe.fg === 0 && a.last.ps.find((p) => p.id === a.match.you).p1 === 'pistol');
 a.at = []; await wait(5000);
 const gap = a.at.slice(1).map((t, i) => t - a.at[i]).sort((p, q) => p - q), q = (p) => gap[Math.floor(gap.length * p)].toFixed(1);
 ok('updates arrive evenly', +q(0.99) < 26 && gap.length > 290, `${(gap.length / 5).toFixed(1)}/s, gaps p1 ${q(0.01)} p50 ${q(0.5)} p99 ${q(0.99)} ms`);
@@ -59,8 +56,16 @@ x.p('join', { code }); await until(() => x.party); x.p('enter'); await until(() 
 a.p('kick', { id: x.party.you }); x.gone = ''; await until(() => x.gone); ok('host removes a player', /removed/.test(x.gone) && a.party.members.length === 2, x.gone);
 a.p('leave'); await until(() => b2.party.members.length === 1); ok('host leaves, the next player is host', b2.party.host === b2.party.you);
 b2.p('leave'); for (const c of [a, b2, x]) c.ws.close();
+// Breach with money on the harbour map: buying, prices, finishes and what the other side may know
+const m1 = await client('Moe'), m2 = await client('Mia'); m1.say({ t: 'skins', s: { pistol: 'sand', rifle: 'fracture', nonsense: 'sand' } }); m1.p('create', { opts: { size: 1, gameMode: 'normal', mapId: 'breakwater', money: true } }); await until(() => m1.party);
+m2.p('join', { code: m1.party.code }); await until(() => m2.party); m1.p('start'); await until(() => m1.match && m2.match); m1.say({ t: 'ready' }); m2.say({ t: 'ready' }); await until(() => m1.last?.phase === 'prep', 9000);
+const mine = () => m1.last.ps.find((p) => p.id === m1.match.you), hers = () => m1.last.ps.find((p) => p.id === m2.match.you); ok('a match with money on the harbour map', m1.match.full.opts.mapId === 'breakwater' && mine().mo === 800 && mine().p1 === 'pistol' && !mine().p0, `$${mine().mo}`);
+m1.say({ t: 'buy', i: 'rifle', n: 1 }); m1.say({ t: 'buy', i: 'smoke', n: 1 }); m1.say({ t: 'buy', i: 'toString', n: 1 }); m1.say({ t: 'buy' }); await until(() => mine().sm === 1); ok('buys what the money allows, nothing else', mine().sm === 1 && !mine().p0 && mine().mo === 500, `$${mine().mo}`);
+m1.say({ t: 'buy', i: 'smoke', n: -1 }); await until(() => mine().sm === 0); ok('and gets it back when it is returned', mine().mo === 800); ok('the other side does not learn about the money', !hers().mo && !hers().vs, JSON.stringify([hers().mo, hers().vs]));
+ok('finishes: only what the arena includes', JSON.stringify(m2.last.sk?.[m1.match.you]) === '{"pistol":"sand"}', JSON.stringify(m2.last.sk)); m1.p('leave'); m2.p('leave'); for (const c of [m1, m2]) c.ws.close();
 // arena points: a record is only accepted with the server's signature
-const r1 = await client('Rae'); r1.say({ t: 'rank', token: '' }); await until(() => r1.rank); ok('new player starts at 0', r1.rank.pts === 0 && r1.rank.token.split('.').length === 5);
-const r2 = await client('Rio'); r2.say({ t: 'rank', token: r1.rank.token.replace(/^(\w+)\.0\./, '$1.1900.') }); await until(() => r2.rank); ok('a forged record is worth nothing', r2.rank.pts === 0);
-const r3 = await client('Rue'); r3.say({ t: 'rank', token: r1.rank.token }); await until(() => r3.rank); ok('a real record comes back', r3.rank.token === r1.rank.token); for (const c of [r1, r2, r3]) c.ws.close();
+const r1 = await client('Rae'); await until(() => r1.rank); ok('new player starts at 0', r1.rank.pts === 0 && r1.rank.token.split('.').length === 5);
+const r2 = await client('Rio', 'Rio', { rank: r1.rank.token.replace(/^(\w+)\.0\./, '$1.1900.') }); await until(() => r2.rank); ok('a forged record is worth nothing', r2.rank.pts === 0);
+const r3 = await client('Rue', 'Rue', { rank: r1.rank.token }); await until(() => r3.rank); ok('a real record comes back', r3.rank.token === r1.rank.token); for (const c of [r1, r2, r3]) c.ws.close();
+const o1 = await client('Old', 'Old', { version: 'before' }); o1.p('create'); await until(() => o1.gone); ok('an outdated page is told to reload', /Reload/.test(o1.gone) && !o1.party, o1.gone); o1.ws.close();
 console.log(bad ? `${bad} failed` : 'all passed'); process.exit(bad ? 1 : 0);

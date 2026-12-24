@@ -21,6 +21,7 @@ export const SURF = {
   wood_barricade: S('planks', 0xffdcb0, 1.1, { n: 1.3 }), black: S('painted', 0x161718, 1, { rough: 1.2 }), white: S('drywall', 0xffffff, 2),
   glow_warm: S('drywall', 0xffd9a0, 2, { glow: 14 }), glow_cool: S('drywall', 0xe9f1ff, 2, { glow: 7 }), glow_red: S('drywall', 0xff2814, 2, { glow: 6 }), glow_green: S('drywall', 0x35ff7a, 2, { glow: 4 }), glow_blue: S('drywall', 0x3fa0ff, 2, { glow: 5 }),
   glow_win: S('drywall', 0xffc27a, 2, { glow: 1.1 }), facade: S('concrete', 0x5a6070, 6), leaf: S('planks', 0x9dba62, 0.5, { n: 0.5, gain: 2.2 }), paint: S('concrete', 0xe8e4d8, 2, { rough: 0.8 }),
+  dock: S('concrete_floor', 0xc3c7c9, 3.6, { n: 1.1 }), shed: S('container', 0xb4bec2, 2.4, { metal: 0.25, n: 1.1 }), hull: S('painted', 0x8a3128, 3, { metal: 0.15, rough: 0.95, n: 0.8 }), hull_dark: S('painted', 0x35506b, 3, { metal: 0.15, rough: 0.8, n: 0.8 }), crane: S('painted', 0xe0a51f, 1.6, { metal: 0.2, rough: 0.9, n: 0.8 }),
 };
 export const SURF_ID = Object.fromEntries(Object.keys(SURF).map((k, i) => [k, i]));
 // average linear albedo of each texture set (used for light bounces)
@@ -34,4 +35,5 @@ export const LOOK = {
   nightfall: { sky: 'night', rot: 0.12, skyMul: 0.5, skyGain: 0.36, sun: [0.62, 0.75, 1.0], sunMul: 1.7, lamp: 95, exposure: 1.9, fog: [0.018, 0.026, 0.045, 0.011], floor: 'asphalt' },
   dune: { sky: 'day', rot: 0.55, skyMul: 1.7, skyGain: 0.6, sun: [1.0, 0.88, 0.7], sunMul: 8.5, lamp: 70, exposure: 0.95, fog: [0.62, 0.68, 0.74, 0.0032], floor: 'sand' },
   highrise: { sky: 'city', rot: 0.0, skyMul: 0.35, skyGain: 2.4, sun: [0, 0, 0], sunMul: 0, lamp: 62, exposure: 1.12, fog: [0.2, 0.2, 0.24, 0.0015], floor: 'carpet', env: 'room' },
+  breakwater: { sky: 'day', rot: 0.2, skyMul: 1.6, skyGain: 0.82, sun: [1.0, 0.9, 0.76], sunMul: 7.5, lamp: 150, exposure: 0.98, fog: [0.6, 0.68, 0.75, 0.0032], floor: 'dock' },
 };

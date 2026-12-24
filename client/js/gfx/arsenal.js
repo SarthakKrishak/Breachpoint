@@ -2,11 +2,21 @@
 // the info record (see buildGun) and the kit of shape helpers. Barrel along -Z, origin at the trigger, x to the right.
 import * as THREE from 'three';
 
-const silver = { c: 0x74787c, m: 1, r: 0.34, k: 2 }, walnut = { c: 0x4d2a15, m: 0, r: 0.5, k: 2 }, yellow = { c: 0xd8b32a, m: 0, r: 0.6, k: 0 }, blue = { c: 0x3f7fc0, m: 0, r: 0.55, k: 0 }, putty = { c: 0xb9b196, m: 0, r: 0.85, k: 1 }, tape = { c: 0x191a1c, m: 0, r: 0.55, k: 0 }, led = { c: 0x24ff5c, m: 0, r: 0.5, k: 3 }, wireR = { c: 0xb3211b, m: 0, r: 0.5, k: 0 }, wireY = { c: 0xd9ae24, m: 0, r: 0.5, k: 0 }, wireB = { c: 0x2a5fa8, m: 0, r: 0.5, k: 0 }, pcb = { c: 0x1c5a3a, m: 0.1, r: 0.55, k: 0 }, white = { c: 0xd8d8d2, m: 0, r: 0.6, k: 0 };
+const silver = { c: 0x74787c, m: 1, r: 0.34, k: 2, p: 1 }, walnut = { c: 0x4d2a15, m: 0, r: 0.5, k: 2, p: 1 }, can = { c: 0x5d6358, m: 0.1, r: 0.62, k: 0 }, brick = { c: 0x7c2418, m: 0.1, r: 0.55, k: 0 }, yellow = { c: 0xd8b32a, m: 0, r: 0.6, k: 0 }, blue = { c: 0x3f7fc0, m: 0, r: 0.55, k: 0 }, putty = { c: 0xb9b196, m: 0, r: 0.85, k: 1 }, tape = { c: 0x191a1c, m: 0, r: 0.55, k: 0 }, led = { c: 0x24ff5c, m: 0, r: 0.5, k: 3 }, wireR = { c: 0xb3211b, m: 0, r: 0.5, k: 0 }, wireY = { c: 0xd9ae24, m: 0, r: 0.5, k: 0 }, wireB = { c: 0x2a5fa8, m: 0, r: 0.5, k: 0 }, pcb = { c: 0x1c5a3a, m: 0.1, r: 0.55, k: 0 }, white = { c: 0xd8d8d2, m: 0, r: 0.6, k: 0 };
 const group = (g, U, name) => { const q = new THREE.Group(); q.name = name; g.add(q); U[name] = q; return q; };
 const mesh = (g, geo, mat, x = 0, y = 0, z = 0) => { const m = new THREE.Mesh(geo, mat); m.position.set(x, y, z); g.add(m); return m; };
 const tube = (g, pts, r, mat, low) => mesh(g, new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts.map((p) => new THREE.Vector3(...p))), low ? 6 : 18, r, low ? 4 : 7), mat);
 const port = (K, g, U, x, y, z, len = 0.055) => { if (K.low) return; K.B(g, 0.003, 0.018, len + 0.005, x, y, z, K.MAT.rubber, 0.001); const b = group(g, U, 'bolt'); K.B(b, 0.004, 0.014, len, x + 0.0004, y, z, K.MAT.bright, 0.001); return b; };
+
+// smoke and fire grenades: a pressed can with a painted band, vents in the lid, fuse, lever and ring
+function canister(g, U, K, body, band, r, h, ribs) {
+  const { MAT, low } = K, n = low ? 9 : 28, y0 = -0.006, top = y0 + h / 2; U.item = true; const cyl = (R, H, y, mat, seg = n, T = R) => mesh(g, new THREE.CylinderGeometry(T, R, H, seg), mat, 0, y);
+  cyl(r, h, y0, body); cyl(r + 0.0012, 0.004, y0 - h / 2 + 0.003, body); cyl(r + 0.0012, 0.004, top - 0.003, body); cyl(r + 0.0005, h * 0.17, y0 + h * 0.18, band); if (!low) { for (let k = 0; k < ribs; k++) { const t = mesh(g, new THREE.TorusGeometry(r, 0.0011, 5, 36), body, 0, y0 - h * 0.1 - k * 0.0085); t.rotation.x = Math.PI / 2; } for (let k = 0; k < 6; k++) { const a = k * Math.PI / 3 + 0.4; mesh(g, new THREE.CylinderGeometry(0.0026, 0.0026, 0.0012, 10), MAT.tube, Math.cos(a) * r * 0.66, top + 0.0004, Math.sin(a) * r * 0.66); } cyl(r * 0.99, 0.0016, y0 + h * 0.02, white); }
+  cyl(0.0105, 0.012, top + 0.005, MAT.steel, low ? 8 : 16); cyl(0.0085, 0.011, top + 0.015, MAT.alu, low ? 8 : 14); const y = top + 0.0215, e = r + 0.0065;
+  const lever = group(g, U, 'lever'); K.P(lever, [[0.006, y], [-0.014, y], [-e + 0.004, y - 0.0095], [-e, y - 0.034], [-e, y - 0.09], [-e + 0.0022, y - 0.09], [-e + 0.0022, y - 0.034], [-e + 0.006, y - 0.0115], [-0.0132, y - 0.0035], [0.006, y - 0.0035]], 0.011, MAT.steel, { bevel: 0.0006 });
+  const p = group(g, U, 'pin'); if (!low) { const q = mesh(p, new THREE.TorusGeometry(0.0118, 0.00125, 8, 28), MAT.bright, -0.0245, y - 0.009); q.rotation.y = 0.5; const s = mesh(p, new THREE.CylinderGeometry(0.0012, 0.0012, 0.028, 8), MAT.bright, -0.001, y - 0.0075); s.rotation.z = Math.PI / 2; }
+  U.pinY = y - 0.0085; U.left = [-0.16, -0.12, 0.05]; U.right = [0, 0, 0]; U.muzzle = -0.05; return null;
+}
 
 export const EXTRA = {
   // 7.62 rifle: pressed steel receiver, wooden furniture, curved magazine
@@ -121,6 +131,8 @@ export const EXTRA = {
     const p = group(g, U, 'pin'); if (!low) { const r = mesh(p, new THREE.TorusGeometry(0.0118, 0.00125, 8, 28), MAT.bright, -0.0245, 0.0555); r.rotation.y = 0.5; const s = mesh(p, new THREE.CylinderGeometry(0.0012, 0.0012, 0.028, 8), MAT.bright, -0.001, 0.057); s.rotation.z = Math.PI / 2; }
     U.left = [-0.16, -0.12, 0.05]; U.right = [0, 0, 0]; U.muzzle = -0.05; return null;
   },
+  smoke(g, U, K) { return canister(g, U, K, can, white, 0.0245, 0.096, 2); },
+  fire(g, U, K) { return canister(g, U, K, brick, yellow, 0.0255, 0.086, 3); },
   // Four wrapped charges, a timer board with display and keypad, wiring, battery and aerial. Faces +Z; on the ground it lies on its back.
   device(g, U, K) {
     const { B, MAT, low } = K; U.item = true;

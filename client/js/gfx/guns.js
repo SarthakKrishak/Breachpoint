@@ -2,15 +2,15 @@
 // vertex colours, so a whole gun is two or three draw calls and all guns share one material.
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
-import { gunMat, vmGunMat } from './core.js';
+import { gunMat, vmGunMat, skinMat } from './core.js';
 import { OPTICS, opticFor } from '/shared/constants.js';
 import { EXTRA } from './arsenal.js';
 
-// finishes: colour, metalness, roughness, grain (0 fine, 1 stippled, 2 brushed, 3 self-lit)
-const F = (c, m, r, k = 0) => ({ c, m, r, k });
+// finishes: colour, metalness, roughness, grain (0 fine, 1 stippled, 2 brushed, 3 self-lit), and whether a skin covers it
+const F = (c, m, r, k = 0, p = 0) => ({ c, m, r, k, p });
 export const MAT = {
-  alu: F(0x373736, 0.55, 0.46), gunmetal: F(0x3a3a3b, 0.8, 0.4), steel: F(0x34363a, 0.9, 0.42, 2), bright: F(0x9aa0a6, 1, 0.25, 2),
-  polymer: F(0x262625, 0, 0.7, 1), tan: F(0x8a7454, 0, 0.7, 1), od: F(0x4a5036, 0, 0.75, 1), rubber: F(0x0e0e0f, 0, 0.92), wood: F(0x5e3a22, 0, 0.55, 2),
+  alu: F(0x373736, 0.55, 0.46, 0, 1), gunmetal: F(0x3a3a3b, 0.8, 0.4, 0, 1), steel: F(0x34363a, 0.9, 0.42, 2), bright: F(0x9aa0a6, 1, 0.25, 2),
+  polymer: F(0x262625, 0, 0.7, 1, 1), tan: F(0x8a7454, 0, 0.7, 1, 1), od: F(0x4a5036, 0, 0.75, 1, 1), rubber: F(0x0e0e0f, 0, 0.92), wood: F(0x5e3a22, 0, 0.55, 2, 1),
   cloth: F(0x4a4b36, 0, 1), brass: F(0xc8a048, 1, 0.3), lensDark: F(0x1a2836, 1, 0.05), tube: F(0x060607, 0.2, 0.6), red: F(0xff2a14, 0, 0.5, 3), fiber: F(0xff6a1a, 0, 0.5, 3),
 };
 
@@ -194,7 +194,7 @@ function mountOptic(g, optic, y, z) {
 }
 
 function opticGroup(g, U) {
-  const og = new THREE.Group();
+  const og = new THREE.Group(); og.userData.plain = true;      // sights keep their colour
   g.add(og);
   U.opticGroup = og;
   return og;
@@ -367,7 +367,7 @@ function mergeGroup(g, mat) {
   const P = new Float32Array(nv * 3), N = new Int8Array(nv * 3), T = new Uint8Array(nv * 4), R = new Uint8Array(nv * 2), I = nv > 65535 ? new Uint32Array(ni) : new Uint16Array(ni), v = new THREE.Vector3(), nm = new THREE.Matrix3(); let o = 0, q = 0;
   for (const { geo, m, mat: f } of parts) {
     const p = geo.attributes.position, n = geo.attributes.normal; nm.getNormalMatrix(m); lin.set(f.c); const c = [lin.r, lin.g, lin.b].map((x) => Math.sqrt(x) * 255);
-    for (let i = 0; i < p.count; i++) { v.fromBufferAttribute(p, i).applyMatrix4(m).toArray(P, (o + i) * 3); v.fromBufferAttribute(n, i).applyMatrix3(nm).normalize(); N[(o + i) * 3] = v.x * 127; N[(o + i) * 3 + 1] = v.y * 127; N[(o + i) * 3 + 2] = v.z * 127; T.set([c[0], c[1], c[2], f.k], (o + i) * 4); R[(o + i) * 2] = f.m * 255; R[(o + i) * 2 + 1] = f.r * 255; }
+    for (let i = 0; i < p.count; i++) { v.fromBufferAttribute(p, i).applyMatrix4(m).toArray(P, (o + i) * 3); v.fromBufferAttribute(n, i).applyMatrix3(nm).normalize(); N[(o + i) * 3] = v.x * 127; N[(o + i) * 3 + 1] = v.y * 127; N[(o + i) * 3 + 2] = v.z * 127; T.set([c[0], c[1], c[2], f.k + (f.p && !g.userData.plain ? 8 : 0)], (o + i) * 4); R[(o + i) * 2] = f.m * 255; R[(o + i) * 2 + 1] = f.r * 255; }
     if (geo.index) for (let i = 0; i < geo.index.count; i++) I[q++] = o + geo.index.getX(i); else for (let i = 0; i < p.count; i++) I[q++] = o + i;
     o += p.count;
   }
@@ -380,10 +380,10 @@ export function mergeModel(root, mat = gunMat) { const gs = []; root.traverse((o
 const cache = new Map();
 export const PARTS = ['mag', 'pump', 'bolt', 'slide', 'cyl', 'pin', 'lever', 'led'];
 // low: cheap version for other players and tables; otherwise the first-person version
-export function gunMesh(id, opticId, low = false) {
+export function gunMesh(id, opticId, low = false, skin = null) {
   const optic = low ? null : opticId, key = id + '|' + (optic || '') + '|' + low;
   if (!cache.has(key)) { const m = mergeModel(buildGun(id, optic, { low }), low ? gunMat : vmGunMat); cache.set(key, [m, m.userData]); m.userData = {}; }      // clone() would serialise userData
-  const [src, info] = cache.get(key), g = src.clone(), U = { ...info }; for (const k of PARTS) if (U[k]) U[k] = g.getObjectByName(k); g.userData = U; return g;
+  const [src, info] = cache.get(key), g = src.clone(), U = { ...info }; for (const k of PARTS) if (U[k]) U[k] = g.getObjectByName(k); if (skin && !info.item) { const m = skinMat(skin, !low); g.traverse((o) => { if (o.isMesh) o.material = m; }); } g.userData = U; return g;
 }
 // full detail, but lit as part of the world: thrown grenades and the planted device
 const world = new Map();

@@ -5,12 +5,12 @@ import { BOT_NAMES } from '../shared/constants.js';
 
 const LETTERS = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';      // nothing that can be misread
 const GRACE = 20000;                                    // a refresh or a short drop keeps your place this long
-const MAX_ROOMS = 500;
+const MAX_ROOMS = 200, MAX_MISSES = 30;                  // wrong codes one address may try in ten minutes
 const ALLOWED = {
   gameMode: ['normal', 'arena'], size: [1, 2, 3, 4, 5], mapId: ['any', ...MAP_LIST], roundTime: [90, 120, 180],
-  roundsToWin: [2, 3, 5, 7], botLevel: ['easy', 'normal', 'hard', 'elite'],
+  roundsToWin: [2, 3, 5, 7], botLevel: ['easy', 'normal', 'hard', 'elite'], money: [true, false],
 };
-const DEFAULTS = { gameMode: 'normal', size: 2, mapId: 'any', roundTime: 120, roundsToWin: 3, botLevel: 'normal' };
+const DEFAULTS = { gameMode: 'normal', size: 2, mapId: 'any', roundTime: 120, roundsToWin: 5, botLevel: 'normal', money: true };
 const pick = (from, base) => {
   const o = { ...base };
   for (const k of Object.keys(ALLOWED)) if (from && ALLOWED[k].includes(from[k])) o[k] = from[k];
@@ -19,9 +19,9 @@ const pick = (from, base) => {
 
 export class Parties {
   // match = { start(party, members), join(party, member) → error text or null, close(room) }
-  constructor({ send, match, links, cleanName, arena }) {
-    Object.assign(this, { send, match, links, cleanName, arena });
-    this.all = new Map();
+  constructor({ send, match, links, cleanName, arena, full }) {
+    Object.assign(this, { send, match, links, cleanName, arena, full });
+    this.all = new Map(); this.misses = new Map(); this.missedAt = Date.now();
     this.nextMember = 1;
     setInterval(() => this.sweep(), 1000).unref();
   }
@@ -74,10 +74,11 @@ export class Parties {
   }
 
   join(client, msg) {
+    if (this.misses.get(client.address) > MAX_MISSES) return client.ws.close(1008);
     const code = String(msg.code || '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 8), p = this.all.get(code);
     if (!p) {
-      client.misses = (client.misses || 0) + 1;
-      if (client.misses > 25) return client.ws.close(1008);      // guessing codes
+      const n = (this.misses.get(client.address) || 0) + 1; this.misses.set(client.address, n);
+      if (n > MAX_MISSES) return client.ws.close(1008);          // guessing codes
       return this.gone(client, code ? `There is no room ${code}. It may have closed.` : 'Enter a room code.');
     }
     if (client.member?.party === p) return this.tell(p);
@@ -131,6 +132,7 @@ export class Parties {
     const here = p.members.filter((m) => m.client);
     const someone = (t) => here.some((m) => m.team === t) || p.cpus.some((c) => c.team === t);
     if (!someone(0) || !someone(1)) return this.note(client, 'Both teams need somebody. Invite a friend or add a CPU.');
+    if (this.full()) return this.note(client, 'The server is busy with other matches. Try again in a minute.');
     this.match.start(p, here);
     this.tell(p);
   }
@@ -170,6 +172,7 @@ export class Parties {
 
   sweep() {
     const now = Date.now();
+    if (now - this.missedAt > 600000) { this.missedAt = now; this.misses.clear(); }
     for (const p of this.all.values()) {
       if (p.members.some((m) => m.client)) p.seenAt = now;
       else if (now - p.seenAt > GRACE * 3) { this.close(p); continue; }

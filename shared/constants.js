@@ -53,6 +53,7 @@ export const SIDES = {
 export const TIMING = {
   warmup: 5,           // the line-up is on screen
   prep: 10,            // freeze time: everybody holds their spawn, looks around and picks a loadout
+  shop: 15,            // the same with money: time to buy
   pick: 10,            // the same in arena, with the weapon table
   roundEnd: 5,
   plantTime: 4,
@@ -66,8 +67,7 @@ export const TIMING = {
 export const LIMITS = {
   reinforcePerPlayer: 2,
   breachPerPlayer: 1,
-  frags: 1,
-  flashes: 1,
+  nades: { frag: 1, flash: 1, smoke: 1, fire: 1 },      // where they are free
 };
 
 // v0: muzzle velocity (m/s). drag: velocity lost per metre (fraction). pen: penetration power (see MAT_PEN).
@@ -170,10 +170,10 @@ export const WEAPONS = {
     speedMult: 1.06, ads: 0.24, pellets: 1, optics: ['iron'],
   },
 };
-// Things held in the hands instead of a gun. Slots 2 and 3 are the grenades; the device appears while planting.
+// Things held in the hands instead of a gun. Slots 2 to 5 are the grenades; the device appears while planting.
 const item = (id, name, slot) => ({ id, name, slot, item: true, cls: 'EQUIPMENT', speedMult: 1.06, ads: 0.3, rpm: 60, recover: 0.5, recoil: 0, recoilYaw: 0, mag: 0, hipSpread: 0.012, adsSpread: 0.012, moveSpread: 0, bloomPerShot: 0, bloomMax: 0, optics: ['iron'] });
-export const ITEMS = { frag: item('frag', 'Frag grenade', 2), flash: item('flash', 'Flashbang', 3), device: item('device', 'Device', -1) };
-export const NADE_SLOTS = { 2: 'frag', 3: 'flash' };
+export const ITEMS = { frag: item('frag', 'Frag grenade', 2), flash: item('flash', 'Flashbang', 3), smoke: item('smoke', 'Smoke grenade', 4), fire: item('fire', 'Fire grenade', 5), device: item('device', 'Device', -1) };
+export const NADE_SLOTS = { 2: 'frag', 3: 'flash', 4: 'smoke', 5: 'fire' }, NADE_IDS = Object.values(NADE_SLOTS), SLOTS = 6;
 export const held = (id) => WEAPONS[id] || ITEMS[id] || WEAPONS.pistol;
 
 // Hit zones (multiplies damage; heads use the weapon's headMult)
@@ -183,7 +183,7 @@ export const ZONES = { head: 1, chest: 1.0, stomach: 1.15, leg: 0.72 };
 export const MAT_PEN = {
   drywall: 1.2, plaster: 1.6, plywood: 1.8, wood: 2.2, crate: 0.62, partition: 1.2, desk: 0.5, desk_dark: 0.5, table: 1.6, sofa: 0.7,
   counter: 1.5, rack: 0.95, metal: 1.4, metal_dark: 3.5, glass_dark: 0.5, barrel: 1.3, planter: 5, palm: 3.2, ceiling: 1.2,
-  car_blue: 0.75, car_red: 0.75, car_white: 0.75, truck: 1.0, container_red: 0.95, container_blue: 0.95, container_green: 0.95,
+  shed: 2, car_blue: 0.75, car_red: 0.75, car_white: 0.75, truck: 1.0, container_red: 0.95, container_blue: 0.95, container_green: 0.95,
 };
 export const PEN_DEFAULT = 14;       // brick, concrete, stone, sandstone, earth …
 
@@ -266,15 +266,20 @@ export const DEVICE = { radius: 20, damage: 500, wallRadius: 5 };
 export const NADES = {
   frag:  { id: 'frag',  name: 'FRAG',  fuse: 4, radius: 7.5, damage: 150, wall: 1.5 },
   flash: { id: 'flash', name: 'FLASH', fuse: 2.8, radius: 16, blind: 3.2 },
+  smoke: { id: 'smoke', name: 'SMOKE', fuse: 2.6 },                 // pours out once it has come to rest
+  fire:  { id: 'fire',  name: 'FIRE',  fuse: 3.2 },                 // breaks where it lands, or in the hand when held too long
   throwSpeed: 15, cooldown: 0.5, size: 0.06, gravity: 12, windup: 0.2, equip: 0.45,
 };
 
+// No level may do what a person's eyes and hands cannot: the gun moves only after the reaction, sights come up before the first shot, and
+// the first shots go to the body. tools/bottest.js measures it.
 export const BOT_LEVELS = {
-  // react: seconds from noticing somebody to the first shot. see: how quickly a figure is noticed (1 = average person). turn: rad/s
-  easy:   { name: 'Easy',   react: 0.65, see: 0.6, aimErr: 0.11,  turn: 4,   head: 0.10, strafe: 0.2, spreadMult: 1.6, burst: 0.25 },
-  normal: { name: 'Normal', react: 0.4,  see: 1,   aimErr: 0.055, turn: 6.5, head: 0.25, strafe: 0.6, spreadMult: 1.2, burst: 0.35 },
-  hard:   { name: 'Hard',   react: 0.27, see: 1.6, aimErr: 0.028, turn: 9.5, head: 0.45, strafe: 0.85, spreadMult: 1.0, burst: 0.5 },
-  elite:  { name: 'Elite',  react: 0.18, see: 2.4, aimErr: 0.014, turn: 14,  head: 0.65, strafe: 1.0, spreadMult: 0.9, burst: 0.7 },
+  // react: seconds from noticing somebody until the hands move. see: how quickly a figure is noticed (1 = average person). turn: rad/s
+  // aimErr: how far off the sights settle (rad). track: seconds behind a target that changes direction. head: how often the aim moves up to the head
+  easy:   { name: 'Easy',   react: 0.5,  see: 0.6, aimErr: 0.066, track: 0.22, turn: 3.6, head: 0.05, strafe: 0.2, spreadMult: 1.5,  burst: 0.25 },
+  normal: { name: 'Normal', react: 0.34, see: 1,   aimErr: 0.04,  track: 0.17, turn: 5,   head: 0.12, strafe: 0.55, spreadMult: 1.2, burst: 0.35 },
+  hard:   { name: 'Hard',   react: 0.26, see: 1.4, aimErr: 0.027, track: 0.14, turn: 6.8, head: 0.2,  strafe: 0.75, spreadMult: 1.05, burst: 0.42 },
+  elite:  { name: 'Elite',  react: 0.235, see: 1.8, aimErr: 0.018, track: 0.115, turn: 8.5, head: 0.3,  strafe: 0.9, spreadMult: 1,    burst: 0.5 },
 };
 
 export const MELEE = { range: 1.7, damage: 55 };

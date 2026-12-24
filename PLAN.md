@@ -16,20 +16,21 @@ match ──► rounds (prep ► action ► round end) ──► halftime side s
 | Area | Decision |
 |---|---|
 | Teams | **Cinderjacks** (bring the device) vs **Gatewards** (hold the sites). Sides swap at halftime. In the code: `atk` and `def`. |
-| Round | **Freeze time** (10s): nobody can move; look around and pick a loadout (in Showdown, a weapon from the table). **Action phase**: the round time you choose (1:00–3:00). |
+| Round | **Freeze time** (15s with money, otherwise 10s): nobody can move; look around and buy or pick a loadout (in Showdown, a weapon from the table). **Action phase**: the round time you choose (1:00–3:00). |
 | Objective | Cinderjacks plant the **Device** at site A or B (hold F, 4s). After planting, it goes off in 40s; the blast is lethal within about 10 m in the open and opens soft walls close by. Gatewards defuse it (hold F, 6s). Teams can also win by eliminating the other team. Gatewards win if time runs out before a plant. |
 | Destruction (R6) | Soft walls and barricades are grids of panels. Bullets go through them, take some damage, and break panels to make holes. Melee (V) breaks panels fast. |
 | Reinforce (R6) | Gatewards hold F on a soft wall to make it a metal wall that can't be destroyed (2 per player per round). |
 | Breach charge (R6) | Cinderjacks place a charge with G (1 per round). It blows a hole in soft walls after 2s and hurts players nearby. |
 | Lean (R6) | Q / E peeks your camera and hitbox to the side. |
 | Gunplay (CS) | Hitscan with spread and recoil. Headshots multiply damage. ADS on right click. One life per round, then you spectate. |
-| Loadout | You pick a primary (rifle / SMG / shotgun / marksman) plus a pistol at the start of each round. There's no money system. |
+| Buying | 15 seconds at the start of a round to buy weapons, armour, grenades and a defuse kit. The money system can be switched off for bot matches and rooms; then everybody picks a loadout. |
 
 ## 3. Maps (all built in code: no external assets)
 
 1. **Nightfall**: an urban block at night. Moonlight, street lamps, fog, alleys and a 2-site warehouse.
 2. **Dune Outpost**: a desert compound in hard sunlight with long shadows, sand, a courtyard and 2 sites.
 3. **Highrise**: a dense office floor. Tight rooms with lots of drywall to destroy, fluorescent lights and 2 sites.
+4. **Breakwater**: a container port by day. Site A in a warehouse with thin metal walls, site B between stacked containers, a gatehouse in the middle and a quay along the water.
 
 Each map is data: boxes (solid / soft / barricade), spawns, sites, lights and a theme. All collision uses AABBs, so the server can run physics cheaply.
 
@@ -197,3 +198,25 @@ WASD move · Mouse aim · LMB fire · RMB aim down sights · R reload · Shift w
 - **Rooms:** only the host has the settings. CPUs are added one by one or to all empty places, and make room for people.
 - **Training:** targets that stand, walk or shoot back, with endless ammunition and accuracy figures.
 - **Arenas** (`shared/ranks.js`, `server/ranks.js`): see the README.
+
+## v1.5 changes: audit, speed, hold to peek
+
+- **Lean (peek)** can work by pressing once or by holding the key (Controls, "Hold or press once"). With both keys held, the last one wins.
+- **Match updates** (`shared/protocol.js`) are binary and contain only what changed: about 60 bytes instead of 1,300, so about 4 KB/s per player instead of 78. Private values go to the own team only.
+- **Picture:** the multisampled depth buffer was copied every frame although nobody reads it. Without that the scene costs a fifth to a quarter less graphics time, so on an integrated graphics chip at 1080p and 60 fps the automatic resolution is 80 to 98% (it was 59 to 67%).
+- **No stall on the first pistol draw:** its material is now prepared while loading (120 to 150 ms before).
+- **Code addresses contain a version** (`server/files.js`): browsers keep files for a year and still get every change at once. A page from before an update is told to reload when it wants to play online.
+- **Movement checks** (`Sim.acceptMove`) are new, see the README and `tools/movetest.js`. Small steps used to be free, standing still saved up a leap, and nothing limited the time in the air.
+- **Shot numbers** must count on, because they decide where in the spread a bullet goes.
+- **Fixed:** opening the menu online froze the player in the air and kept a grenade with its pin out in the hand. A lean could stay on the screen but not on the server. A drawn match was shown as a defeat. Swapping weapons in Showdown refilled their ammunition. Name tags kept the name of a player who had been replaced. A closed server left the queue screen counting. Damaged saved settings could stop the menu from loading.
+- **Arena points:** a limit for matches against the same people, and small changes for a draw.
+- Known limits: all positions are sent to everybody (see Security in the README), and an old record can be presented again after the server has restarted.
+
+## v1.6 changes: smoke, fire, money, finishes, a fourth map, human bots
+
+- **Smoke and fire** (`shared/zones.js`): both spread over a grid of cells, around corners but not through walls. Browser and server work out the same cells from the landing point, so only the point is sent. Smoke is drawn inside every material from one small 3D texture, lasts 16 seconds, blocks the view of bots and puts out fire. Fire burns for 7 seconds.
+- **Money** (`shared/economy.js`): prices, round and kill rewards, a growing bonus for losing in a row, armour, defuse kit, returning a purchase. Survivors keep what they carry. Bots buy as a team. The other side never receives your money or armour.
+- **Finishes** (`shared/skins.js`): ten patterns for every weapon, calculated in the shader, so they need no download. Three are free, the others belong to the arenas.
+- **Breakwater**, the fourth map, with its own surroundings (`client/js/gfx/port.js`).
+- **Bots rewritten** (`shared/bot.js`): they raise the sights before they shoot, aim at the body, correct their aim while they fire, shoot in bursts and lose track in smoke. `tools/bottest.js` measures it. Elite at 18 m: first shot after about 0.65 s, kill after about 1.4 s, a fifth to a quarter of the kills by headshot (before: 0.6 s for the kill, two thirds by headshot).
+- **Bot tactics:** they hold angles, call out contacts, rotate, retake together, flank, and fall back when outnumbered. Two old faults are gone: defenders spent the live round reinforcing walls, and attackers got stuck hitting half-broken walls.

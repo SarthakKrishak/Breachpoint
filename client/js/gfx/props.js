@@ -121,7 +121,10 @@ export class Dresser {
     const { g, x0, x1, z0, z1 } = o, h = Math.min(o.h, .62), t = .07; g.cham(x0, 0, z0, x1, h, z1, .02, 'planter'); g.box(x0 + t, h - .01, z0 + t, x1 - t, h + .012, z1 - t, 'mud', 'Y', true);
     const n = Math.max(1, Math.round(o.L / .8)); for (let i = 0; i < n; i++) this.scan('potted_plant_02', o.X ? x0 + o.w * (i + .5) / n : o.cx, h - .22, o.X ? o.cz : z0 + o.d * (i + .5) / n, 0, o.h - h + .5, 0, 0, i * 2.1 + o.r);
   }
-  metal_dark(o) { if (o.h < 3 || o.w > .3) return false; o.f.tube([o.cx, 0, o.cz], [o.cx, .35, o.cz], .13, .12, 'metal_dark', 12); o.f.tube([o.cx, .35, o.cz], [o.cx, o.h, o.cz], .075, .05, 'metal_dark', 10, false); }
+  // crane legs with warning stripes; hull and sheds are drawn by port.js
+  crane(o) { const g = o.g, e = .03; g.box(o.x0 + e, 0, o.z0 + e, o.x1 - e, o.y1, o.z1 - e, 'crane', 'yY'); g.box(o.x0, 0, o.z0, o.x1, .5, o.z1, 'metal_dark', 'Y'); for (let y = .5; y < 1.9; y += .5) g.box(o.x0 + .01, y, o.z0 + .01, o.x1 - .01, y + .25, o.z1 - .01, 'black', '', true); for (const [x, z] of [[o.x0, o.z0], [o.x1 - .1, o.z0], [o.x0, o.z1 - .1], [o.x1 - .1, o.z1 - .1]]) g.box(x, 2, z, x + .1, o.y1, z + .1, 'crane', 'yY'); }
+  metal_dark(o) { if (o.h < 1) { o.f.tube([o.cx, 0, o.cz], [o.cx, .42, o.cz], .15, .13, 'metal_dark', 12, false); o.f.tube([o.cx, .42, o.cz], [o.cx, o.h, o.cz], .24, .24, 'metal_dark', 14); return; }   // bollard
+    if (o.h < 3 || o.w > .3) return false; o.f.tube([o.cx, 0, o.cz], [o.cx, .35, o.cz], .13, .12, 'metal_dark', 12); o.f.tube([o.cx, .35, o.cz], [o.cx, o.h, o.cz], .075, .05, 'metal_dark', 10, false); }
   // racking / shelving filled with goods
   metal(o) {
     if (o.h < 1.5) return false; const n = Math.max(1, Math.round(o.L / 1.5)), g = o.g, { X } = o, B = (a, y, c, A, Y, C, m) => X ? g.box(a, y, c, A, Y, C, m, '', true) : g.box(c, y, a, C, Y, A, m, '', true), a0 = X ? o.x0 : o.z0, c0 = X ? o.z0 : o.x0, c1 = X ? o.z1 : o.x1, sh = [.12, .82, 1.5];

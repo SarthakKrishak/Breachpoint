@@ -1,7 +1,7 @@
 // AABB world: static boxes + destructible panels, uniform grid broadphase, collision and raycasts.
 import { PANEL, PLAYER } from './constants.js';
 
-const EPS = 1e-4;
+const EPS = 1e-4, GROUND = { ground: true };
 
 export class World {
   constructor(map, opts = {}) {
@@ -18,6 +18,7 @@ export class World {
     this.gh = Math.ceil((bz1 - bz0 + 4) / this.cs);
     this.cells = Array.from({ length: this.gw * this.gh }, () => []);
     this.stamp = 1;
+    this._hits = [];
 
     for (const b of [...map.boxes, ...this.extraBoxes]) {
       this._add({ min: b.min.slice(), max: b.max.slice(), mat: b.mat, kind: 'solid', alive: true });
@@ -83,40 +84,65 @@ export class World {
     return false;
   }
 
-  overlapsBody(x, y, z, r, h) {
-    return this.query(x - r, y, z - r, x + r, y + h, z + r, () => true);
+  overlapsBody(x, y, z, r, h) { return this.touches(x - r, y, z - r, x + r, y + h, z + r); }
+
+  // Is any alive box inside this space?
+  touches(minx, miny, minz, maxx, maxy, maxz) {
+    const c0 = this._cx(minx), c1 = this._cx(maxx), r0 = this._cz(minz), r1 = this._cz(maxz);
+    for (let r = r0; r <= r1; r++) {
+      for (let c = c0; c <= c1; c++) {
+        const cell = this.cells[r * this.gw + c];
+        for (let i = 0; i < cell.length; i++) {
+          const b = cell[i];
+          if (b.y0 < maxy && b.y1 > miny && b.x1 > minx && b.x0 < maxx && b.z1 > minz && b.z0 < maxz && b.alive) return true;
+        }
+      }
+    }
+    return false;
+  }
+
+  // The boxes a body touches, in a list that is reused by the next call.
+  _around(s, r, h) {
+    const hit = this._hits; hit.length = 0;
+    const minx = s.x - r, maxx = s.x + r, miny = s.y, maxy = s.y + h, minz = s.z - r, maxz = s.z + r, st = ++this.stamp;
+    const c0 = this._cx(minx), c1 = this._cx(maxx), r0 = this._cz(minz), r1 = this._cz(maxz);
+    for (let q = r0; q <= r1; q++) {
+      for (let c = c0; c <= c1; c++) {
+        const cell = this.cells[q * this.gw + c];
+        for (let i = 0; i < cell.length; i++) {
+          const b = cell[i];
+          if (b.y0 >= maxy || b.y1 <= miny || b.x1 <= minx || b.x0 >= maxx || b.z1 <= minz || b.z0 >= maxz || b._s === st || !b.alive) continue;
+          b._s = st; hit.push(b);
+        }
+      }
+    }
+    return hit;
   }
 
   // Move a body {x,y,z,vx,vy,vz,onGround,height} by (dx,dy,dz) with collision + step-up.
   moveBody(s, dx, dy, dz) {
     const r = PLAYER.radius;
     const h = s.height;
-    const hit = this._hits || (this._hits = []);
-    const collect = () => {
-      hit.length = 0;
-      this.query(s.x - r, s.y, s.z - r, s.x + r, s.y + h, s.z + r, (b) => { hit.push(b); });
-      return hit;
-    };
     // horizontal axes
     for (let axis = 0; axis < 2; axis++) {
       const d = axis === 0 ? dx : dz;
       if (d === 0) continue;
       if (axis === 0) s.x += d; else s.z += d;
-      collect();
-      for (const b of hit) {
+      const hit = this._around(s, r, h);
+      for (let i = 0; i < hit.length; i++) {
+        const b = hit[i];
         // re-check overlap with current position
-        if (b.max[0] <= s.x - r || b.min[0] >= s.x + r || b.max[2] <= s.z - r || b.min[2] >= s.z + r ||
-            b.max[1] <= s.y || b.min[1] >= s.y + h) continue;
-        const stepUp = b.max[1] - s.y;
-        if (s.onGround && stepUp > 0 && stepUp <= PLAYER.stepHeight && !this.overlapsBody(s.x, b.max[1] + EPS, s.z, r, h)) {
-          s.y = b.max[1] + EPS;
+        if (b.x1 <= s.x - r || b.x0 >= s.x + r || b.z1 <= s.z - r || b.z0 >= s.z + r || b.y1 <= s.y || b.y0 >= s.y + h) continue;
+        const stepUp = b.y1 - s.y;
+        if (s.onGround && stepUp > 0 && stepUp <= PLAYER.stepHeight && !this.overlapsBody(s.x, b.y1 + EPS, s.z, r, h)) {
+          s.y = b.y1 + EPS;
           continue;
         }
         if (axis === 0) {
-          s.x = d > 0 ? b.min[0] - r - EPS : b.max[0] + r + EPS;
+          s.x = d > 0 ? b.x0 - r - EPS : b.x1 + r + EPS;
           s.vx = 0;
         } else {
-          s.z = d > 0 ? b.min[2] - r - EPS : b.max[2] + r + EPS;
+          s.z = d > 0 ? b.z0 - r - EPS : b.z1 + r + EPS;
           s.vz = 0;
         }
       }
@@ -124,17 +150,17 @@ export class World {
     // vertical
     s.y += dy;
     s.onGround = false;
-    collect();
-    for (const b of hit) {
-      if (b.max[0] <= s.x - r || b.min[0] >= s.x + r || b.max[2] <= s.z - r || b.min[2] >= s.z + r ||
-          b.max[1] <= s.y || b.min[1] >= s.y + h) continue;
-      if (dy <= 0) { s.y = b.max[1]; s.onGround = true; s.vy = 0; }
-      else { s.y = b.min[1] - h - EPS; s.vy = 0; }
+    const hit = this._around(s, r, h);
+    for (let i = 0; i < hit.length; i++) {
+      const b = hit[i];
+      if (b.x1 <= s.x - r || b.x0 >= s.x + r || b.z1 <= s.z - r || b.z0 >= s.z + r || b.y1 <= s.y || b.y0 >= s.y + h) continue;
+      if (dy <= 0) { s.y = b.y1; s.onGround = true; s.vy = 0; }
+      else { s.y = b.y0 - h - EPS; s.vy = 0; }
     }
     if (s.y <= 0) { s.y = 0; s.onGround = true; if (s.vy < 0) s.vy = 0; }
     // probe ground slightly below (for standing still on boxes)
     if (!s.onGround && dy <= 0) {
-      if (this.query(s.x - r, s.y - 0.02, s.z - r, s.x + r, s.y, s.z + r, () => true)) s.onGround = true;
+      if (this.touches(s.x - r, s.y - 0.02, s.z - r, s.x + r, s.y, s.z + r)) s.onGround = true;
     }
     const [bx0, bz0, bx1, bz1] = this.bounds;
     s.x = Math.max(bx0 + r, Math.min(bx1 - r, s.x));
@@ -144,12 +170,26 @@ export class World {
   // Ray vs world. Returns {t, box, nx, ny, nz, x, y, z} or null. ground plane y=0 included.
   // ignore: optional Set of boxes to skip.
   raycast(ox, oy, oz, dx, dy, dz, maxT, ignore = null) {
-    let bestT = maxT, best = null, bnx = 0, bny = 0, bnz = 0;
+    const best = this._trace(ox, oy, oz, dx, dy, dz, maxT, ignore && ignore.size ? ignore : null, false);
+    if (!best) return null;
+    const t = this._t, n = this._n, k = this._k;
+    return {
+      t, box: best === GROUND ? null : best, ground: best === GROUND,
+      nx: n === 0 ? k : 0, ny: n === 1 ? k : 0, nz: n === 2 ? k : 0,
+      x: ox + dx * t, y: oy + dy * t, z: oz + dz * t,
+    };
+  }
+
+  // The first thing on a ray: a box, GROUND or null. Its distance, and the axis and direction of the face that was hit, stay in _t, _n and _k.
+  // any: stop at the first obstacle found, whichever it is. That answers "is the way free?" much sooner.
+  _trace(ox, oy, oz, dx, dy, dz, maxT, ignore, any) {
+    let bestT = maxT, best = null, bn = -1, bk = 0;
     if (dy < -1e-6) {
       const tg = -oy / dy;
-      if (tg >= 0 && tg < bestT) { bestT = tg; best = 'ground'; bnx = 0; bny = 1; bnz = 0; }
+      if (tg >= 0 && tg < bestT) { if (any) return GROUND; bestT = tg; best = GROUND; bn = 1; bk = 1; }
     }
     const s = ++this.stamp;
+    const px = Math.abs(dx) < 1e-9, py = Math.abs(dy) < 1e-9, pz = Math.abs(dz) < 1e-9, ix = 1 / dx, iy = 1 / dy, iz = 1 / dz;
     const cs = this.cs;
     let cx = Math.floor((ox - this.gx0) / cs), cz = Math.floor((oz - this.gz0) / cs);
     const stepX = dx > 0 ? 1 : -1, stepZ = dz > 0 ? 1 : -1;
@@ -157,7 +197,6 @@ export class World {
     const tDZ = Math.abs(dz) > 1e-9 ? cs / Math.abs(dz) : Infinity;
     let tMX = Math.abs(dx) > 1e-9 ? ((cx + (dx > 0 ? 1 : 0)) * cs + this.gx0 - ox) / dx : Infinity;
     let tMZ = Math.abs(dz) > 1e-9 ? ((cz + (dz > 0 ? 1 : 0)) * cs + this.gz0 - oz) / dz : Infinity;
-    let tEnter = 0;
     for (let iter = 0; iter < 512; iter++) {
       if (cx >= 0 && cz >= 0 && cx < this.gw && cz < this.gh) {
         const cell = this.cells[cz * this.gw + cx];
@@ -165,43 +204,31 @@ export class World {
           const b = cell[i];
           if (b._s === s || !b.alive) continue;
           b._s = s;
-          if (ignore && ignore.has(b)) continue;
-          // slab test
-          let tmin = 0, tmax = bestT, n = -1, ns = 0;
-          let ok = true;
-          for (let a = 0; a < 3; a++) {
-            const o = a === 0 ? ox : a === 1 ? oy : oz;
-            const d = a === 0 ? dx : a === 1 ? dy : dz;
-            if (Math.abs(d) < 1e-9) {
-              if (o < b.min[a] || o > b.max[a]) { ok = false; break; }
-            } else {
-              let t1 = (b.min[a] - o) / d, t2 = (b.max[a] - o) / d;
-              let sgn = -1;
-              if (t1 > t2) { const tt = t1; t1 = t2; t2 = tt; sgn = 1; }
-              if (t1 > tmin) { tmin = t1; n = a; ns = sgn; }
-              if (t2 < tmax) tmax = t2;
-              if (tmin > tmax) { ok = false; break; }
-            }
+          if (ignore !== null && ignore.has(b)) continue;
+          // where the ray enters and leaves the box on each axis
+          let tmin = 0, tmax = bestT, n = -1, k = 0;
+          if (px) { if (ox < b.x0 || ox > b.x1) continue; } else {
+            const f = dx > 0, t1 = ((f ? b.x0 : b.x1) - ox) * ix, t2 = ((f ? b.x1 : b.x0) - ox) * ix;
+            if (t1 > tmin) { tmin = t1; n = 0; k = f ? -1 : 1; } if (t2 < tmax) tmax = t2; if (tmin > tmax) continue;
           }
-          if (!ok) continue;
-          if (tmin < bestT) {
-            bestT = tmin; best = b;
-            bnx = n === 0 ? ns : 0; bny = n === 1 ? ns : 0; bnz = n === 2 ? ns : 0;
+          if (pz) { if (oz < b.z0 || oz > b.z1) continue; } else {
+            const f = dz > 0, t1 = ((f ? b.z0 : b.z1) - oz) * iz, t2 = ((f ? b.z1 : b.z0) - oz) * iz;
+            if (t1 > tmin) { tmin = t1; n = 2; k = f ? -1 : 1; } if (t2 < tmax) tmax = t2; if (tmin > tmax) continue;
           }
+          if (py) { if (oy < b.y0 || oy > b.y1) continue; } else {
+            const f = dy > 0, t1 = ((f ? b.y0 : b.y1) - oy) * iy, t2 = ((f ? b.y1 : b.y0) - oy) * iy;
+            if (t1 > tmin) { tmin = t1; n = 1; k = f ? -1 : 1; } if (t2 < tmax) tmax = t2; if (tmin > tmax) continue;
+          }
+          if (tmin < bestT) { if (any) return b; bestT = tmin; best = b; bn = n; bk = k; }
         }
       }
       const tExit = Math.min(tMX, tMZ);
       if (bestT <= tExit || tExit > maxT) break;
-      tEnter = tExit;
       if (tMX < tMZ) { cx += stepX; tMX += tDX; } else { cz += stepZ; tMZ += tDZ; }
       if ((cx < -1 || cz < -1 || cx > this.gw || cz > this.gh)) break;
     }
-    if (!best) return null;
-    return {
-      t: bestT, box: best === 'ground' ? null : best, ground: best === 'ground',
-      nx: bnx, ny: bny, nz: bnz,
-      x: ox + dx * bestT, y: oy + dy * bestT, z: oz + dz * bestT,
-    };
+    this._t = bestT; this._n = bn; this._k = bk;
+    return best;
   }
 
   // Distance along the ray at which it leaves box b (t of the far slab).
@@ -218,8 +245,7 @@ export class World {
     const dx = bx - ax, dy = by - ay, dz = bz - az;
     const L = Math.hypot(dx, dy, dz);
     if (L < 1e-6) return true;
-    const h = this.raycast(ax, ay, az, dx / L, dy / L, dz / L, L);
-    return !h || h.t >= L - 0.05;
+    return L <= 0.05 || !this._trace(ax, ay, az, dx / L, dy / L, dz / L, L - 0.05, null, true);
   }
 }
 

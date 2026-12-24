@@ -63,11 +63,11 @@ export class Operator {
     this.w = { Idle: 1, Walk: 0, Run: 0 }; this.tm = { Idle: Math.random() * 2, Walk: 0, Run: 0 };
     const b = this.b = {}; for (const n of ['Hips', 'Spine', 'Spine1', 'Spine2', 'Head', 'RightArm', 'RightForeArm', 'RightHand', 'LeftArm', 'LeftForeArm', 'LeftHand', 'LeftUpLeg', 'LeftLeg', 'LeftFoot', 'RightUpLeg', 'RightLeg', 'RightFoot']) b[n] = bone(this.model, n);
     this.rf = asset.frames.rf; this.lf = asset.frames.lf;
-    this.pitch = new THREE.Group(); this.pitch.position.set(0.1, 1.42, -0.12); this.body.add(this.pitch); this.gunId = null; this.dead = 0; this.dir = 0; this.kick = 0; this.lx = null; this.side = Math.random() < 0.5 ? -1 : 1; this.muzzle = V(); this.setTint(tint);
+    this.pitch = new THREE.Group(); this.pitch.position.set(0.1, 1.42, -0.12); this.body.add(this.pitch); this.gunId = null; this.dead = 0; this.dir = 0; this.kick = 0; this.up = 0; this.hot = 0; this.low = 0; this.lx = null; this.side = Math.random() < 0.5 ? -1 : 1; this.muzzle = V(); this.setTint(tint);
   }
   setTint(k) { if (this.tint === k) return; this.tint = k; for (const o of this.skins) o.material = asset.mats[k][o.name]; }      // 0 attacker, 1 defender
-  setGun(id) { if (this.gunId === id) return; this.gunId = id; if (this.gun) this.pitch.remove(this.gun); this.gun = gunMesh(id, null, true); const I = this.gun.userData; this.item = !I.item ? null : id === 'device' ? [-0.1, -0.3, -0.36, -0.95] : [0.06, -0.24, -0.24, 0]; this.gun.position.set(0, 0, -0.2); this.gun.traverse((o) => { if (o.isMesh) o.layers.enable(4); }); this.pitch.add(this.gun); }
-  fire() { this.kick = 1; }
+  setGun(id, skin = null) { if (this.gunId === id && this.skin === skin) return; this.gunId = id; this.skin = skin; if (this.gun) this.pitch.remove(this.gun); this.gun = gunMesh(id, null, true, skin); const I = this.gun.userData; this.item = !I.item ? null : id === 'device' ? [-0.1, -0.3, -0.36, -0.95] : [0.06, -0.24, -0.24, 0]; this.gun.position.set(0, 0, -0.2); this.gun.traverse((o) => { if (o.isMesh) o.layers.enable(4); }); this.pitch.add(this.gun); }
+  fire() { this.kick = this.hot = 1; }
   // blend the clips straight into the bones
   pose(dt) {
     const B = this.bones, nb = B.length, W = this.w; let first = true, acc = 0; const hip = this.b.Hips.position; let hx = 0, hy = 0, hz = 0;
@@ -78,7 +78,7 @@ export class Operator {
     for (let i = 0; i < nb; i++) B[i].quaternion.normalize(); hip.set(hx / acc, hy / acc, hz / acc);
   }
   update(s, dt) {
-    this.setGun(s.w); const c = s.c || 0, pn = s.pn || 0, b = this.b, r = this.root; r.position.set(s.x, s.y, s.z); r.rotation.y = s.yaw; let sp = s.sp || 0;
+    this.setGun(s.w, s.sk); const c = s.c || 0, pn = s.pn || 0, b = this.b, r = this.root; r.position.set(s.x, s.y, s.z); r.rotation.y = s.yaw; let sp = s.sp || 0;
     // which way are the feet going, relative to the aim?
     if (this.lx !== null && dt > 0) { const dx = s.x - this.lx, dz = s.z - this.lz; if (sp > 0.4 && dx * dx + dz * dz > 1e-7) { const cs = Math.cos(s.yaw), sn = Math.sin(s.yaw), f = -(dx * sn + dz * cs), q = dx * cs - dz * sn; let a = Math.atan2(-q, f); this.back = Math.abs(a) > 1.75; if (this.back) a -= Math.sign(a) * Math.PI; this.dir += (a - this.dir) * Math.min(1, dt * 9); } else if (sp <= 0.4) this.dir *= Math.exp(-8 * dt); } this.lx = s.x; this.lz = s.z;
     const run = s.al && sp > 3.2 && c < 0.5 ? 1 : 0, walk = s.al && sp > 0.35 && !run ? 1 : 0, k = Math.min(1, dt * 9); for (const [n, t] of [['Run', run], ['Walk', walk], ['Idle', 1 - run - walk]]) { this.w[n] += (t - this.w[n]) * k; (this.rate ||= {})[n] = n === 'Idle' ? 1 : (this.back ? -1 : 1) * (n === 'Walk' ? Math.max(0.5, Math.min(1.7, sp / 1.5)) : sp / 4.3); }
@@ -91,9 +91,11 @@ export class Operator {
     this.dead = 0; this.gun.visible = true;
     // legs follow the movement, chest follows the aim
     if (Math.abs(this.dir) > 0.02 && pn < 0.5) { b.Hips.rotateY(this.dir * 0.85); b.Spine.rotateY(-this.dir * 0.45); b.Spine1.rotateY(-this.dir * 0.4); }
-    const pt = s.pitch || 0; this.pitch.rotation.x = pt + pn * 1.5; this.gun.position.z = -0.2 + this.kick * 0.035; this.gun.rotation.x = this.kick * 0.03; if (this.item) { const [x, y, z, a] = this.item, c = this.cock = (this.cock || 0) + ((s.ck > 0 ? 1 : 0) - (this.cock || 0)) * Math.min(1, dt * 10); this.gun.position.set(x + c * 0.12, y + c * 0.36, z + c * 0.3); this.gun.rotation.x = a; } b.Spine1.rotateX(-pt * 0.18); b.Spine2.rotateX(-pt * 0.22); b.Head.rotateX(-pt * 0.35);
+    // the gun: at the eye with the sights up, against the shoulder while walking, lowered across the chest on the run. A shot brings it up at once.
+    const pt = s.pitch || 0, e = Math.min(1, dt * 11), gun = !this.item, U0 = this.gun.userData; this.hot = Math.max(0, this.hot - dt * 1.3); this.up += ((s.ads && gun && !s.rl ? 1 : 0) - this.up) * e; this.low += ((gun ? this.w.Run * (1 - Math.min(1, this.hot * 2)) * (1 - this.up) : 0) - this.low) * Math.min(1, dt * 7); const up = this.up, low = this.low, gx = 0.115 - up * 0.075, gy = gun ? 1.375 + (1.632 - (U0.axisY || 0.09) - 1.375) * up - low * 0.1 : 1.42;
+    this.pitch.rotation.x = pt * (1 - low * 0.6) + pn * 1.5; this.gun.position.set(-low * 0.03, 0, -0.2 + this.kick * 0.035 + (U0.isPistol ? -0.1 - up * 0.08 : up * 0.05) + low * 0.06); this.gun.rotation.set(this.kick * 0.03 - low * 0.42, low * 0.62, low * 0.12, 'YXZ'); if (this.item) { const [x, y, z, a] = this.item, c = this.cock = (this.cock || 0) + ((s.ck > 0 ? 1 : 0) - (this.cock || 0)) * Math.min(1, dt * 10); this.gun.position.set(x + c * 0.12, y + c * 0.36, z + c * 0.3); this.gun.rotation.x = a; } b.Spine1.rotateX(-pt * 0.18); b.Spine2.rotateX(-pt * 0.22); b.Head.rotateX(-pt * 0.35 - up * 0.1); if (up > 0.02) b.Head.rotateZ(-up * 0.13);
     r.updateMatrixWorld(true);
-    if (Math.abs(s.l || 0) > 0.01 && pn < 0.5) { const a = s.l * 0.4; wq(b.Spine.parent, q0); T1.set(0, 0, -1).applyQuaternion(r.quaternion); q1.setFromAxisAngle(T1, a); q2.copy(q0).multiply(b.Spine.quaternion).premultiply(q1); b.Spine.quaternion.copy(q0.invert().multiply(q2)); this.pitch.position.x = 0.1 + s.l * 0.3; this.pitch.position.y = 1.42 - Math.abs(s.l) * 0.08; b.Spine.updateMatrixWorld(true); this.pitch.updateMatrixWorld(true); } else this.pitch.position.set(0.1, 1.42, -0.12);
+    if (Math.abs(s.l || 0) > 0.01 && pn < 0.5) { const a = s.l * 0.4; wq(b.Spine.parent, q0); T1.set(0, 0, -1).applyQuaternion(r.quaternion); q1.setFromAxisAngle(T1, a); q2.copy(q0).multiply(b.Spine.quaternion).premultiply(q1); b.Spine.quaternion.copy(q0.invert().multiply(q2)); this.pitch.position.set(gx + s.l * 0.3, gy - Math.abs(s.l) * 0.08, -0.12); b.Spine.updateMatrixWorld(true); this.pitch.updateMatrixWorld(true); } else { this.pitch.position.set(gx, gy, -0.12); this.pitch.updateMatrixWorld(true); }
     if (drop > 0.02) for (const [u, l, f, sd] of [['LeftUpLeg', 'LeftLeg', 'LeftFoot', -1], ['RightUpLeg', 'RightLeg', 'RightFoot', 1]]) { P1.setFromMatrixPosition(b[f].matrixWorld); P1.y = Math.max(s.y + 0.09, P1.y - 0 ); T2.set(0, 0, -1).applyQuaternion(r.quaternion); P1.addScaledVector(T2, (sd < 0 ? 0.2 : -0.16) * c * (1 - this.w.Run)); P2.setFromMatrixPosition(b[u].matrixWorld).addScaledVector(T2, 2); wq(b[f], q3); const keep = q3.clone(); ik(b[u], b[l], b[f], P1, P2, this.k, keep); }
     // hands
     const U = this.gun.userData, gm = this.gun.matrixWorld; wq(this.gun, q3); this.gq ||= Q(); this.gq.copy(q3); const gq = this.gq;

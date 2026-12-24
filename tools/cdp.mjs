@@ -33,10 +33,11 @@ export async function launch({ width = 1920, height = 1080, vsync = false, args 
   const ws = new WebSocket(list.find((t) => t.type === 'page').webSocketDebuggerUrl, { maxPayload: 1 << 28 });
   await new Promise((r) => ws.on('open', r));
   let id = 0;
-  const pend = new Map(), logs = [];
+  const pend = new Map(), logs = [], subs = new Map();
   ws.on('message', (d) => {
     const m = JSON.parse(d);
     if (m.id) { const p = pend.get(m.id); pend.delete(m.id); if (m.error) p.rej(new Error(m.error.message)); else p.res(m.result); return; }
+    subs.get(m.method)?.(m.params);
     if (m.method === 'Runtime.exceptionThrown') { const e = m.params.exceptionDetails; logs.push('EXC ' + (e.exception?.description || e.text)); }
     if (m.method === 'Runtime.consoleAPICalled' && ['error', 'warning', 'log'].includes(m.params.type)) logs.push(m.params.type.toUpperCase() + ' ' + m.params.args.map((a) => a.value ?? a.description).join(' ').slice(0, 1500));
     if (m.method === 'Log.entryAdded' && m.params.entry.level === 'error') logs.push('NET ' + m.params.entry.text + ' ' + (m.params.entry.url || ''));
@@ -45,7 +46,7 @@ export async function launch({ width = 1920, height = 1080, vsync = false, args 
   await cmd('Page.enable'); await cmd('Runtime.enable'); await cmd('Log.enable');
   await cmd('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false });
   const page = {
-    cmd, logs,
+    cmd, logs, on: (method, fn) => subs.set(method, fn),
     goto: async (url) => { await cmd('Page.navigate', { url }); await sleep(500); },
     eval: async (expr) => {
       const r = await cmd('Runtime.evaluate', { expression: `(async()=>{${expr}})()`, awaitPromise: true, returnByValue: true });

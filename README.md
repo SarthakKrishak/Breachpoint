@@ -1,6 +1,6 @@
 # BREACHPOINT
 
-A tactical FPS that runs in the browser: short rounds, one life each, walls you can shoot through, breach or reinforce, and guns with real optics. There is no install for players and no build step.
+A tactical FPS that runs in the browser: short rounds, one life each, buy rounds, walls you can shoot through, breach or reinforce, smoke and fire, and guns with real optics. Four maps: Nightfall, Dune Outpost, Highrise and Breakwater. There is no install for players and no build step.
 
 ## Run
 
@@ -21,7 +21,7 @@ To run the game permanently, put it on a server near the players. Invite links u
 
 ### Render (free)
 
-New web service from this repository: region Singapore, build `npm ci --omit=dev`, start `npm start`, instance type Free, environment `NODE_VERSION=24`, health check path `/health`. It sleeps after 15 minutes without players and needs about a minute to wake. A new visitor downloads about 17 MB once, and a match sends each player 30 to 60 KB per second, which counts towards the monthly bandwidth.
+New web service from this repository: region Singapore, build `npm ci --omit=dev`, start `npm start`, instance type Free, environment `NODE_VERSION=24`, health check path `/health`. It sleeps after 15 minutes without players and needs about a minute to wake. A new visitor downloads about 11 MB once for the first map, and a match sends each player about 4 KB per second, which counts towards the monthly bandwidth. The install step also compresses all files, so the small server does not have to.
 
 A player who refreshes or drops out gets the same seat back; a bot covers it meanwhile. Friends can also join a running match. `node tools/partytest.js` tests all of this against a running server.
 
@@ -39,37 +39,57 @@ Every key, mouse button and the wheel can be changed under Controls, in the menu
 |---|---|---|---|
 | WASD | Move | F | Plant, defuse, reinforce, take a weapon |
 | Shift | Walk quietly | G | Breach charge |
-| C / Z | Crouch / prone | 3 / 4 | Frag / flashbang |
-| Q / E | Lean | V | Melee |
+| C / Z | Crouch / prone | 3 / 4 / 5 / 6 | Frag / flashbang / smoke / fire |
+| Q / E | Lean (press once or hold, see Controls) | V | Melee |
 | Left / right mouse | Fire / aim | X | Fire mode |
-| R | Reload | B | Loadout and sights (freeze time only) |
+| R | Reload | B | Buy menu, or loadout without money (freeze time only) |
+
+## Money
+
+In Breach, each round starts with 15 seconds to buy (`shared/economy.js` holds all prices and rewards). A room or a bot match can also be played without money; then everybody picks a loadout freely. Showdown has no money.
+
+## Finishes
+
+Weapon finishes are chosen in the loadout and only change the look. Some are free, the others belong to the arenas. Online, the server checks which ones a player may use and shows them to everybody.
 
 ## Arenas (ranks)
 
 Ranked matches, and private rooms with real players on both teams, move a player through eight arenas from Drywall to Breachpoint. The server has no database: it signs each player's record and the browser keeps it. So points belong to one browser, and clearing its data starts over.
+
+Matches against the same people count in full five times a day, then five times for half, then not at all.
 
 On a hosted server, set the environment variable `RANK_SECRET` to a long random text and never change it: with another key, all records start at zero. On your own computer the key is made once and saved in `.rank-secret`, which git ignores.
 
 ## Test
 
 ```bash
-npm test                                    # bot matches on every map, round start and device rules, grenades, training, arena points, malformed traffic
+npm test                                    # bot matches on every map, rules, money, arena points, movement checks, network format, malformed traffic, how well bots shoot
+node tools/peektest.mjs http://localhost:3000/   # leaning in Chrome, press once and hold, server must be running
 node tools/simtest.js elite arena           # another bot level or mode
 node tools/nettest.js 4 2v2                 # online test, server must be running
 node tools/perf.mjs dune medium --vsync=1   # frame times of a real 5v5 in Chrome, server must be running
 node tools/shots.mjs out "dune-.*"          # screenshots of fixed viewpoints
 ```
 
+## Security
+
+- The server runs the match. Movement is checked for speed, walls, height and time in the air, shots for rate, ammunition and spread, and the connection time that decides how far back a shot may reach is measured by the server.
+- Nobody receives an opponent's health, ammunition or loadout. Positions of all players are sent, because hiding them behind walls would make people pop into view on slow connections. So a manipulated browser could still show opponents through walls.
+- Only pages of this server may open a connection. Connections, messages, rooms and wrong room codes are limited. Limits: `MAX_MATCHES` (24), `MAX_SOCKETS` (300).
+- The page may only run its own scripts and cannot be put in a frame.
+
 ## Layout
 
 ```
 shared/   simulation, used by both the browser and the server
-  constants.js  weapons, tuning, bot levels      maps.js      the three maps, as data
+  constants.js  weapons, tuning, bot levels      maps.js      the four maps, as data
   sim.js        rounds, combat, objectives       physics.js   boxes, breakable panels, raycasts
   movement.js   movement and lean                bot.js nav.js  bots and pathfinding
-  protocol.js   compact snapshot encoding        arena.js     Showdown spawns and weapon tables
+  protocol.js   binary match updates             arena.js     Showdown spawns and weapon tables
   nade.js       grenade flight                   ranks.js     the eight arenas and their points
-server/index.js  static files, matchmaking, 60 Hz match rooms
+  zones.js      where smoke and fire spread      economy.js   prices and rewards
+  skins.js      weapon finishes
+server/index.js  matchmaking, 60 Hz match rooms, limits    server/files.js  files, versions, compression
 client/
   js/main.js    menus, settings, queue           js/game.js   prediction, interpolation, events
   js/hud.js     HUD, radar, scoreboard           js/input.js  key bindings, pointer lock

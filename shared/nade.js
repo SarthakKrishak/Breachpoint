@@ -27,6 +27,6 @@ export function stepNade(world, n, dt, hit) {
     if (vn < -2.2) hit?.(n, -vn);
     const B = 1.42, K = 0.72;                        // bounce off the surface, lose speed along it
     n.vx = (n.vx - B * vn * h.nx) * K; n.vy = (n.vy - B * vn * h.ny) * K; n.vz = (n.vz - B * vn * h.nz) * K;
-    if (h.ny > 0.5 && Math.abs(n.vy) < 0.8) { n.vy = 0; n.y = h.y + R; }
+    if (h.ny > 0.5) { n.down = true; if (Math.abs(n.vy) < 0.8) { n.vy = 0; n.y = h.y + R; } }
   }
 }

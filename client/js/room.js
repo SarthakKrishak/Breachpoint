@@ -10,7 +10,8 @@ const FIELDS = [
   ['gameMode', 'Mode', [['normal', MODE.normal], ['arena', MODE.arena]]],
   ['size', 'Teams', [1, 2, 3, 4, 5].map((n) => [n, `${n}v${n}`])],
   ['mapId', 'Map', [['any', 'Random'], ...MAP_LIST.map((m) => [m, MAPS[m].name])]],
-  ['roundsToWin', 'Rounds to win', [2, 3, 5, 7].map((n) => [n, n])],
+  ['roundsToWin', 'Rounds to win', [3, 5, 7].map((n) => [n, n])],
+  ['money', 'Weapons', [[true, 'Buy with money'], [false, 'Free choice']]],
   ['roundTime', 'Round length', [[90, '1:30'], [120, '2:00'], [180, '3:00']]],
   ['botLevel', 'CPU difficulty', [['easy', 'Easy'], ['normal', 'Normal'], ['hard', 'Hard'], ['elite', 'Elite']]],
 ];
@@ -92,7 +93,7 @@ export class Room {
     const inv = this.invite(); $('rm-hint').textContent = inv.hint;
     html('rm-links', inv.url ? `<button class="btn" data-url="${esc(inv.url)}" title="${esc(inv.url)}">Copy invite link</button>` : inv.retry ? '<button class="btn" data-retry>Try again</button>' : '<button class="btn" disabled>Getting link…</button>');
     // the settings belong to the host; everybody else sees the teams and what will be played
-    html('rm-opts', !host ? '' : FIELDS.filter(([k]) => k !== 'botLevel' || p.cpus.length).map(([k, l, vs]) => `<div class="field"><label>${l}</label><div class="seg${vs.length > 4 && k === 'mapId' ? ' wrap' : ''}">${vs.map(([v, t]) => `<button data-k="${k}" data-v='${JSON.stringify(v)}' class="${o[k] === v ? 'on' : ''}" aria-pressed="${o[k] === v}"${locked ? ' disabled' : ''}>${t}</button>`).join('')}</div></div>`).join(''));
+    html('rm-opts', !host ? '' : FIELDS.filter(([k]) => (k !== 'botLevel' || p.cpus.length) && (k !== 'money' || o.gameMode === 'normal')).map(([k, l, vs]) => `<div class="field"><label>${l}</label><div class="seg${vs.length > 4 && k === 'mapId' ? ' wrap' : ''}">${vs.map(([v, t]) => `<button data-k="${k}" data-v='${JSON.stringify(v)}' class="${o[k] === v ? 'on' : ''}" aria-pressed="${o[k] === v}"${locked ? ' disabled' : ''}>${t}</button>`).join('')}</div></div>`).join(''));
     const arena = o.gameMode === 'arena', side = (t) => {
       const list = p.members.filter((m) => m.team === t), cpus = p.cpus.filter((c) => c.team === t), q = t ? 'def' : 'atk', rows = list.map((m) => `<li class="${m.id === p.you ? 'me' : ''} ${m.on ? '' : 'off'}">${badge(m.ar)}<div><b>${esc(m.name)}</b>${arenaName(m.ar)}</div>${m.id === p.host ? '<small>Host</small>' : ''}<span>${!m.on ? 'Reconnecting' : m.playing ? 'In match' : m.ping ? `${m.ping} ms` : ''}</span>${host && m.id !== p.you ? `<button data-kick="${m.id}" title="Remove ${esc(m.name)}" aria-label="Remove ${esc(m.name)}">×</button>` : ''}</li>`);
       for (const c of cpus) rows.push(`<li class="cpu"><img src="/assets/ui/face_${q}.webp" alt=""><div><b>${esc(c.name)}</b><em>CPU, ${o.botLevel}</em></div><span></span>${host && !p.running ? `<button data-nocpu="${c.id}" title="Remove this CPU" aria-label="Remove CPU ${esc(c.name)}">×</button>` : ''}</li>`);

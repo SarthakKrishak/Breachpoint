@@ -3,6 +3,7 @@
 import * as THREE from 'three';
 import { get } from './load.js';
 import { SURF, LOOK } from './surfaces.js';
+import { SKIN } from '/shared/skins.js';
 
 const tex3 = () => { const t = new THREE.Data3DTexture(new Uint8Array([90, 90, 90, 255]), 1, 1, 1); t.needsUpdate = true; return t; };
 const flat = (r, g, b, a = 255) => { const t = new THREE.DataTexture(new Uint8Array([r, g, b, a]), 1, 1); t.needsUpdate = true; return t; };
@@ -14,6 +15,7 @@ export const G = {
   uEnv: { value: flat(128, 128, 128) }, uEnvMul: { value: 1 }, uEnvRot: { value: 0 },
   uFlashPos: { value: new THREE.Vector3(0, -99, 0) }, uFlashCol: { value: new THREE.Vector3() },
   uFog: { value: new THREE.Vector4() }, uWet: { value: 0 }, uTime: { value: 0 },
+  uSmoke: { value: tex3() }, uNoise: { value: tex3() }, uSmokeOrg: { value: new THREE.Vector3() }, uSmokeInv: { value: new THREE.Vector3(1, 1, 1) }, uSmokeN: { value: 0 }, uSmokeLo: { value: [0, 1, 2, 3].map(() => new THREE.Vector3()) }, uSmokeHi: { value: [0, 1, 2, 3].map(() => new THREE.Vector3()) },      // see clouds.js
 };
 
 export const LIGHT_GLSL = /* glsl */`
@@ -21,6 +23,7 @@ precision highp sampler3D; precision highp sampler2DShadow; precision highp samp
 uniform sampler3D uVolA, uVolB; uniform vec3 uVolMin, uVolInv; uniform float uVolScale;
 uniform vec3 uSunDir, uSunCol; uniform sampler2DShadow uShadowMap; uniform mat4 uShadowMat; uniform float uShadowPx; uniform sampler2DShadow uShadowDyn; uniform mat4 uShadowDynMat;
 uniform sampler2D uEnv; uniform float uEnvMul, uEnvRot; uniform vec3 uFlashPos, uFlashCol; uniform vec4 uFog; uniform float uTime;
+uniform sampler3D uSmoke, uNoise; uniform vec3 uSmokeOrg, uSmokeInv, uSmokeLo[4], uSmokeHi[4]; uniform int uSmokeN;
 vec3 envAt(vec3 d, float lod) { return textureLod(uEnv, vec2(atan(d.z, d.x) * .15915494 + .5 + uEnvRot, acos(clamp(d.y, -1., 1.)) * .31830989), lod).rgb * uEnvMul; }
 float sunShadow(vec3 P, vec3 Ng) {
   if (uShadowPx <= 0.) return 1.;
@@ -55,7 +58,48 @@ vec3 shade(vec3 P, vec3 N, vec3 Ng, vec3 V, vec3 alb, float rough, float metal, 
   if (uFlashCol.r > .001) { vec3 l = uFlashPos - P; float d2 = dot(l, l); if (d2 < 100.) { l /= sqrt(d2 + 1e-4); float n = max(dot(N, l), 0.), w = 1. - d2 * .01; col += (dif + spec(N, V, l, F0, max(a2, .02), nv, n)) * uFlashCol * n * w * w / (d2 + .25); } }
   return col;
 }
-vec3 fogged(vec3 c, float d) { return mix(uFog.rgb, c, exp(-d * uFog.w)); }
+// Smoke between the eye and P. rgb: the light that comes out of it, a: how much of what is behind still gets through
+vec4 smoke(vec3 P) {
+  vec3 o = cameraPosition, d = P - o + 1e-5, at = vec3(0.); float L = length(d), T = 1., S = 0., f = 0.; d /= L; vec3 inv = 1. / d;
+  for (int i = 0; i < uSmokeN; i++) {
+    vec3 a = (uSmokeLo[i] - o) * inv, b = (uSmokeHi[i] - o) * inv, n = min(a, b), m = max(a, b); float t0 = max(max(n.x, n.y), max(n.z, 0.)), t1 = min(min(m.x, m.y), min(m.z, L)); if (t0 >= t1) continue;
+    float s = clamp((t1 - t0) / 13., .22, .75), t = t0 + s * .5;
+    for (int k = 0; k < 14; k++) {
+      float l = min(s, t1 - t + s * .5); if (l <= 0.) break; vec3 p = o + d * t; float q = textureLod(uSmoke, (p - uSmokeOrg) * uSmokeInv, 0.).r;
+      if (q > .02) { float z = textureLod(uNoise, p * vec3(.19, .23, .19) + vec3(uTime * .012, -uTime * .02, uTime * .007), 0.).r; z = z * .68 + textureLod(uNoise, p * .57 + vec3(-uTime * .02, uTime * .013, 0.), 0.).r * .32; q = smoothstep(.16, .5, q + (z - .5) * .95 * (1. - q * .7)); float w = T * (1. - exp(-q * l * 4.6)); T -= w; S += w; at += p * w; f += z * w; if (T < .015) { T = 0.; break; } }
+      t += s;
+    }
+    if (T <= 0.) break;
+  }
+  if (S < .003) return vec4(0., 0., 0., 1.);
+  at /= S; f /= S; vec4 A = textureLod(uVolA, clamp((at - uVolMin) * uVolInv, 0., 1.), 0.); vec3 v = uFlashPos - at;
+  float over = textureLod(uSmoke, (at + uSunDir * 1.3 - uSmokeOrg) * uSmokeInv, 0.).r, n2 = textureLod(uNoise, at * .62 + vec3(uTime * .01), 0.).r;      // smoke between here and the sun
+  vec3 c = (A.rgb * A.rgb * uVolScale * .85 + uSunCol * .22 * A.a * (1. - over * .75)) * (.42 + .55 * f + .5 * n2) * (1. - over * .28) + uFlashCol * .22 / (dot(v, v) + .6); return vec4(mix(uFog.rgb, c, exp(-distance(at, o) * uFog.w)) * S, T);
+}
+vec3 fogged(vec3 c, float d, vec3 P) { c = mix(uFog.rgb, c, exp(-d * uFog.w)); if (uSmokeN > 0) { vec4 s = smoke(P);
+#ifdef VM
+  s = mix(vec4(0., 0., 0., 1.), s, .4);      // your own hands stay readable in the thick of it
+#endif
+  c = c * s.a + s.rgb; } return c; }
+`;
+export const VERT_GLSL = LIGHT_GLSL.replace('precision highp sampler2DArray;', '');      // for vertex shaders
+// Weapon finishes (shared/skins.js): o is the place on the gun, n the direction it faces, both in the space of the gun
+const SKIN_GLSL = /* glsl */`
+uniform vec4 uSkA, uSkB, uSkC; uniform vec2 uSkP;      // colour and scale, colour and metal, colour and roughness; pattern and glow
+float skH(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+vec3 skin(vec3 o, vec3 n, inout float glow) {
+  o /= uSkA.w; vec3 a = abs(n); vec2 p = a.x > .6 ? o.zy : a.y > .6 ? o.zx : o.xy; float k = uSkP.x, w = max(fwidth(p.x) + fwidth(p.y), 1e-5); vec3 A = uSkA.rgb, B = uSkB.rgb, C = uSkC.rgb;
+  if (k < .5) return A;
+  if (k < 1.5) { float x = textureLod(uNoise, o * vec3(5.2, 7., 4.2) * 1.15, 0.).r, y = textureLod(uNoise, o * vec3(6., 8., 4.6) * 1.3 + .37, 0.).r; return mix(mix(A, B, smoothstep(.5, .53, x)), C, smoothstep(.6, .63, y)); }
+  if (k < 2.5) { float s = abs(fract((o.z + o.y) * 17.) - .5) * 2.; return mix(A, B, smoothstep(.5 - w * 34., .5 + w * 34., s)); }
+  if (k < 3.5) { vec2 r = vec2(1., 1.7320508), q = p * 62., x = mod(q, r) - r * .5, y = mod(q - r * .5, r) - r * .5, g = dot(x, x) < dot(y, y) ? x : y, id = q - g; g = abs(g); float e = .5 - max(dot(g, normalize(r)), g.x), h = skH(floor(id * 3. + .5)); return mix(C, mix(A, B, h), smoothstep(.03, .03 + w * 90., e)); }
+  if (k < 4.5) { vec3 q = floor(o * 190.) / 190.; float x = textureLod(uNoise, q * 5.5, 0.).r, y = textureLod(uNoise, q * 8. + .41, 0.).r; return x > .55 ? B : y > .6 ? C : A; }
+  if (k < 5.5) { float x = textureLod(uNoise, o * 5., 0.).r, y = sin(o.z * 34. + o.y * 22. + x * 17.); return mix(mix(C, A, smoothstep(-1., .2, y)), B, pow(max(y, 0.), 5.)); }
+  if (k < 6.5) { float x = textureLod(uNoise, o * vec3(3.4, 4.4, 3.) + .2, 0.).r * 11., e = abs(fract(x) - .5); float f = fwidth(x) + 1e-4; return mix(B, A, smoothstep(.04, .04 + f * 1.5, .5 - e)); }
+  if (k < 7.5) { float t = clamp((.12 - o.z) * 1.9 + (textureLod(uNoise, o * 7., 0.).r - .5) * .55, 0., 1.); return t < .55 ? mix(A, B, smoothstep(.12, .55, t)) : mix(B, C, smoothstep(.55, 1., t)); }
+  vec2 q = p * 34., c = floor(q); float d1 = 9., d2 = 9.; for (int j = -1; j <= 1; j++) for (int i = -1; i <= 1; i++) { vec2 g = c + vec2(i, j), h = g + .15 + .7 * vec2(skH(g), skH(g + 7.7)); float d = distance(q, h); if (d < d1) { d2 = d1; d1 = d; } else d2 = min(d2, d); }
+  float e = 1. - smoothstep(.012, .045 + w * 40., d2 - d1); glow = e * uSkP.y; return mix(A * (.7 + .6 * skH(c)), B, e);
+}
 `;
 
 const VERT = /* glsl */`
@@ -66,7 +110,10 @@ varying vec3 vP, vN; varying vec2 vUv2;
 attribute vec4 tint; varying vec3 vTint; flat varying int vMat;
 #endif
 #ifdef GUN
-attribute vec4 tint; attribute vec2 mr; varying vec3 vTint, vObj, vObjN; varying vec2 vMR; varying float vKind;
+attribute vec4 tint; attribute vec2 mr; varying vec3 vTint; varying vec2 vMR; varying float vKind;
+#endif
+#if defined(GUN) || defined(SKIN)
+varying vec3 vObj, vObjN;
 #endif
 #ifdef USE_INSTANCING
 #define MODEL (modelMatrix * instanceMatrix)
@@ -92,7 +139,10 @@ void main() {
     vTint = tint.rgb * tint.rgb; vMat = int(tint.a * 255. + .5);
   #endif
   #ifdef GUN
-    vTint = tint.rgb * tint.rgb; vKind = tint.a * 255.; vMR = mr; vObj = position; vObjN = normal;
+    vTint = tint.rgb * tint.rgb; vKind = tint.a * 255.; vMR = mr;
+  #endif
+  #if defined(GUN) || defined(SKIN)
+    vObj = position; vObjN = normal;
   #endif
   #ifdef DECAL
     vUv2 = (uv + cell) * vec2(.25, .5);
@@ -114,7 +164,13 @@ varying vec3 vP, vN; varying vec2 vUv2;
 varying vec3 vTint; flat varying int vMat; uniform sampler2DArray uTexA, uTexN; uniform vec4 uM1[NMAT], uM2[NMAT]; uniform float uWet;
 #endif
 #ifdef GUN
-varying vec3 vTint, vObj, vObjN; varying vec2 vMR; varying float vKind; uniform sampler2D uDetail;
+varying vec3 vTint; varying vec2 vMR; varying float vKind; uniform sampler2D uDetail;
+#endif
+#if defined(GUN) || defined(SKIN)
+varying vec3 vObj, vObjN;
+#endif
+#ifdef SKIN
+${SKIN_GLSL}
 #endif
 #ifdef PROP
 uniform sampler2D tD, tN, tA; uniform vec4 uProp; uniform vec3 uTintC, uEmis;
@@ -148,11 +204,17 @@ void main() {
     if (uWet > 0. && Ng.y > .9 && vP.y < .05) { float sky = texture(uVolA, (vP + vec3(0., .3, 0.) - uVolMin) * uVolInv).a, p = sin(vP.x * .37 + sin(vP.z * .29) * 1.7) * sin(vP.z * .41 + sin(vP.x * .23) * 1.3) + (t.g - .1) * 1.6, w = smoothstep(.1, .5, p) * uWet * smoothstep(.2, .7, sky); alb *= 1. - w * .55; rough = mix(rough, .07, w); N = normalize(mix(N, Ng, w * .93)); }
   #endif
   #ifdef GUN
-    alb = vTint; metal = vMR.x; rough = vMR.y;
+    alb = vTint; metal = vMR.x; rough = vMR.y; bool own = vKind > 7.5; float kind = own ? vKind - 8. : vKind;      // own: a part that takes the finish
+    #ifdef SKIN
+      float glow = 0.; if (own) { alb = skin(vObj, vObjN, glow); metal = uSkB.w; rough = uSkC.w; }
+    #endif
     vec3 on = abs(vObjN); vec2 duv = (on.x > on.y && on.x > on.z ? vObj.zy : on.y > on.z ? vObj.xz : vObj.xy) * 16.;
-    vec4 dt = texture(uDetail, vKind > 1.5 ? duv * vec2(.35, 2.5) : vKind > .5 ? duv : duv * 2.2); float dk = vKind > 1.5 ? .25 : vKind > .5 ? .8 : .28;
-    vec3 dn = vec3((vKind > .5 && vKind < 1.5 ? dt.xy : dt.zw) * 2. - 1., 1.); dn.xy *= dk; N = perturb(Ng, normalize(dn), duv);
-    float wear = texture(uDetail, duv * .11).z; rough = clamp(rough + (wear - .5) * .35, .08, 1.); alb *= .86 + wear * .28; if (vKind > 2.5) emis = alb * 2.5;
+    vec4 dt = texture(uDetail, kind > 1.5 ? duv * vec2(.35, 2.5) : kind > .5 ? duv : duv * 2.2); float dk = kind > 1.5 ? .25 : kind > .5 ? .8 : .28;
+    vec3 dn = vec3((kind > .5 && kind < 1.5 ? dt.xy : dt.zw) * 2. - 1., 1.); dn.xy *= dk; N = perturb(Ng, normalize(dn), duv);
+    float wear = texture(uDetail, duv * .11).z; rough = clamp(rough + (wear - .5) * .35, .08, 1.); alb *= .86 + wear * .28; if (kind > 2.5) emis = alb * 2.5;
+    #ifdef SKIN
+      if (own) { alb = mix(alb, vec3(.32), smoothstep(.8, .93, wear) * .5); emis += uSkB.rgb * glow; }      // worn through here and there
+    #endif
   #endif
   #ifdef PROP
     vec4 d = texture(tD, vUv2);
@@ -164,12 +226,15 @@ void main() {
     #endif
     alb = d.rgb * uTintC; vec3 arm = texture(tA, vUv2).rgb; ao = mix(1., arm.r, uProp.w); rough = clamp(arm.g * uProp.x, .05, 1.); metal = arm.b * uProp.y;
     vec3 pn = texture(tN, vUv2).xyz * 2. - 1.; pn.xy *= uProp.z; N = perturb(Ng, pn, vUv2); emis = uEmis;
+    #ifdef SKIN
+      float glow = 0., l = clamp(dot(d.rgb, vec3(.33)) * 9., .55, 1.15); alb = skin(vObj.zyx * vec3(1., 1., -1.), vObjN.zyx, glow) * l; metal = uSkB.w; rough = clamp(uSkC.w + (arm.g - .5) * .3, .08, 1.); emis += uSkB.rgb * glow;
+    #endif
   #endif
   vec3 lit = shade(vP, N, Ng, V, alb, rough, metal, ao);
   #ifdef VM
     lit *= uVmDim;      // hands and eyes adapt together: right under a lamp a black gun stays black
   #endif
-  gl_FragColor = vec4(fogged(lit + emis, dist), alpha);
+  gl_FragColor = vec4(fogged(lit + emis, dist, vP), alpha);
 }`;
 
 function make(defines, uniforms = {}, o = {}) {
@@ -184,9 +249,9 @@ export const worldMat = make({ ...NM, MACRO: 1 }, worldU);
 export const freeMat = make({ ...NM, FREEUV: 1 }, worldU);            // rotated / curved geometry
 export function setMacro(on) { if (!!worldMat.defines.MACRO === on) return; if (on) worldMat.defines.MACRO = 1; else delete worldMat.defines.MACRO; worldMat.needsUpdate = true; }
 
-export const propMat = (t, o = {}) => make({ PROP: 1, ...(o.cut ? { CUT: 1 } : {}), ...(o.vm ? { VM: 1 } : {}), ...(o.decal ? { DECAL: 1 } : {}), ...(o.paint ? { PAINT: 1 } : {}) }, {
+export const propMat = (t, o = {}) => make({ PROP: 1, ...(o.cut ? { CUT: 1 } : {}), ...(o.vm ? { VM: 1 } : {}), ...(o.skin ? { SKIN: 1 } : {}), ...(o.decal ? { DECAL: 1 } : {}), ...(o.paint ? { PAINT: 1 } : {}) }, {
   tD: { value: t.d || white }, tN: { value: t.n || bump }, tA: { value: t.a || arm }, uProp: { value: new THREE.Vector4(o.rough ?? 1, o.metal ?? 1, o.nscale ?? 1, o.ao ?? 0) },
-  uTintC: { value: new THREE.Color(o.tint ?? 0xffffff) }, uEmis: { value: Array.isArray(o.emis) ? new THREE.Vector3(...o.emis) : new THREE.Color(o.emis ?? 0) },
+  uTintC: { value: new THREE.Color(o.tint ?? 0xffffff) }, uEmis: { value: Array.isArray(o.emis) ? new THREE.Vector3(...o.emis) : new THREE.Color(o.emis ?? 0) }, ...(o.skin ? skinU(o.skin) : {}),
 }, { side: o.cut ? THREE.DoubleSide : THREE.FrontSide, ...(o.decal || o.paint ? { transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -6 } : {}) });
 const white = flat(255, 255, 255), bump = flat(128, 128, 255), arm = flat(255, 200, 0);
 
@@ -202,6 +267,10 @@ function detail(size = 256) {
 }
 export const gunMat = make({ GUN: 1 }, { uDetail: { value: detail() } });
 gunMat.side = THREE.DoubleSide;
+// one material per finish, for guns in the world and in the own hands
+export const skinU = (id) => { const s = SKIN[id], c = (h, w) => { const q = new THREE.Color(h); return { value: new THREE.Vector4(q.r, q.g, q.b, w) }; }; return { uSkA: c(s.base, s.scale), uSkB: c(s.second, s.metal), uSkC: c(s.third, s.rough), uSkP: { value: new THREE.Vector2(s.pattern, s.glow) } }; };
+const skinned = new Map();
+export function skinMat(id, vm) { const k = id + vm; if (!skinned.has(k)) { const m = make({ GUN: 1, SKIN: 1, ...(vm ? { VM: 1 } : {}) }, { uDetail: gunMat.uniforms.uDetail, ...skinU(id) }); m.side = THREE.DoubleSide; skinned.set(k, m); } return skinned.get(k); }
 // first-person variants: own projection, drawn in front of the world
 export const vmGunMat = make({ GUN: 1, VM: 1 }, { uDetail: gunMat.uniforms.uDetail }); vmGunMat.side = THREE.DoubleSide;
 

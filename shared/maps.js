@@ -377,10 +377,120 @@ function highrise() {
   return m.finish();
 }
 
+// ───────────────────────────────────────── BREAKWATER — container port
+function breakwater() {
+  const m = builder({
+    id: 'breakwater',
+    name: 'Breakwater',
+    desc: 'Container port beside a moored ship. Long lanes between the stacks, close fights in the warehouse.',
+    bounds: [-38, -32, 38, 32],
+    theme: 'port',
+    ground: 'dock',
+    spawns: {
+      atk: [[-8, -29], [-4, -30], [0, -29], [4, -30], [8, -29]],
+      def: [[0, 24], [-3, 25.5], [3, 25.5], [-2, 22.5], [2, 22.5]],
+    },
+    arena: { atk: { x: 0, z: -26.4, face: -1 }, def: { x: 0, z: 28.4, face: -1 } },
+    sites: {
+      A: { min: [-28, 2], max: [-19, 12] },
+      B: { min: [15, 3], max: [25, 12] },
+    },
+  });
+  // north and south: concrete walls. West: the next warehouse. East: the side of the ship.
+  m.box(-39, -33, 39, -32, 0, 4.6, 'concrete_wall');
+  m.box(-39, 32, 39, 33, 0, 4.6, 'concrete_wall');
+  m.box(-39, -32, -38, 32, 0, 8, 'shed');
+  m.box(38, -32, 39, 32, 0, 9, 'hull');
+  const C = (x, z, alongX, c, y = 0) => m.box(x, z, x + (alongX ? 6 : 2.4), z + (alongX ? 2.4 : 6), y, y + 2.6, 'container_' + c);
+  // warehouse: site A in the big hall, an office and a store on the road side
+  const H = 4.6, W = { h: H, t: 0.4, mat: 'shed' }, P = { h: H, t: 0.4, soft: true, softMat: 'plywood' }, S = { h: H, t: 0.2, soft: true };
+  m.box(-30.3, -8.3, -7.7, 16.3, H, H + 0.3, 'roof');
+  m.wall(-30, -8, -20, -8, { ...W, doors: [{ at: -25, w: 3.2, h: 3 }] });
+  m.wall(-20, -8, -15, -8, P);
+  m.wall(-15, -8, -8, -8, { ...W, doors: [{ at: -12, w: 1.6, barricade: true }, m.win(-9.6)] });
+  m.wall(-30, -8, -30, 1, { ...W, doors: [{ at: -4, w: 1.6, barricade: true }] });
+  m.wall(-30, 1, -30, 6, P);
+  m.wall(-30, 6, -30, 16, { ...W, doors: [m.win(8, true), { at: 13, w: 1.6, barricade: true }] });
+  m.wall(-30, 16, -8, 16, { ...W, doors: [{ at: -24, w: 1.6, barricade: true }, m.win(-19), { at: -12, w: 1.6, barricade: true }] });
+  m.wall(-8, -8, -8, 2, { ...W, doors: [{ at: -5, w: 1.6, barricade: true }, m.win(-1, true)] });
+  m.wall(-8, 2, -8, 6, P);
+  m.wall(-8, 6, -8, 16, { ...W, doors: [{ at: 9, w: 1.6, barricade: true }, m.win(13)] });
+  m.wall(-16, -8, -16, 16, { ...S, doors: [{ at: -4.5, w: 1.4 }, { at: 7, w: 1.6 }, { at: 13.6, w: 1.4 }] });
+  m.wall(-16, 3, -8, 3, { ...S, doors: [{ at: -12, w: 1.4 }] });
+  m.wall(-30, -1, -16, -1, { ...S, doors: [{ at: -27.6, w: 1.4 }, { at: -19.4, w: 1.6 }] });
+  m.box(-25.4, 5.6, -21.4, 6.6, 0, 2.2, 'metal');
+  m.box(-27.6, 10.4, -25.2, 11.6, 0, 2.4, 'crate');
+  m.box(-20.6, 9.8, -19.4, 12.2, 0, 1.2, 'crate');
+  m.box(-23, 13.6, -21.8, 14.8, 0, 1.2, 'crate');
+  m.box(-29.6, 2, -28.4, 4.4, 0, 1.2, 'crate');
+  m.box(-22.4, -5.6, -20, -4.4, 0, 1.2, 'crate');
+  m.box(-29.6, -7.4, -28.6, -5.6, 0, 2.2, 'metal');
+  m.box(-14.4, -1.4, -12, 0, 0, 0.8, 'desk');
+  m.box(-10, -7.4, -8.4, -6.2, 0, 1.1, 'wood');
+  m.box(-14.6, 9.6, -10.6, 10.6, 0, 2.2, 'metal');
+  m.box(-15.4, 4.2, -14.2, 5.4, 0, 1.2, 'crate');
+  m.box(-10, 14.2, -8.6, 15.4, 0, 1.2, 'crate');
+  // gatehouse between the two sites
+  const G = { h: 3, t: 0.3, mat: 'concrete_wall' }, D = { h: 3, t: 0.3, soft: true };
+  m.box(-4.2, -3.7, 2.2, 3.7, 3, 3.25, 'roof');
+  m.wall(-4, -3.5, 2, -3.5, { ...G, doors: [m.win(-1, true, 2)] });
+  m.wall(-4, 3.5, 2, 3.5, { ...G, doors: [m.win(-1, false, 2)] });
+  m.wall(-4, -3.5, -4, 3.5, { ...D, doors: [{ at: -1.6, w: 1.4 }] });
+  m.wall(2, -3.5, 2, 3.5, { ...D, doors: [{ at: 1.6, w: 1.4 }] });
+  m.box(-1.8, -0.6, 0.4, 0.6, 0, 0.8, 'desk');
+  // container yard: site B in the middle, plywood fences close the gaps
+  const F = { h: 2.6, t: 0.2, soft: true, softMat: 'plywood' };
+  C(9, -9, true, 'red'); C(9, -9, true, 'blue', 2.6); C(15.1, -9, true, 'blue'); C(24.6, -9, true, 'green'); C(24.6, -9, true, 'red', 2.6);
+  m.wall(21.1, -7.8, 24.6, -7.8, { ...F, doors: [{ at: 22.8, w: 1.6, barricade: true }] });
+  C(9, -6.5, false, 'green'); C(9, 2.6, false, 'blue'); C(9, 2.6, false, 'green', 2.6); C(9, 11.6, false, 'red');
+  m.wall(10.2, 8.6, 10.2, 11.6, F);
+  C(28.2, -6.5, false, 'red'); C(28.2, 2.6, false, 'green'); C(28.2, 2.6, false, 'blue', 2.6); C(28.2, 11.6, false, 'blue');
+  m.wall(29.4, -0.5, 29.4, 2.6, { ...F, doors: [{ at: 1, w: 1.6, barricade: true }] });
+  C(11.5, 15.2, true, 'green'); C(22.1, 15.2, true, 'red'); C(22.1, 15.2, true, 'green', 2.6);
+  m.wall(17.5, 16.4, 22.1, 16.4, { ...F, doors: [{ at: 19.6, w: 1.6, barricade: true }] });
+  C(16.6, -2.8, true, 'red');
+  m.box(13, 4.4, 14.4, 5.8, 0, 1.2, 'crate');
+  m.box(21.4, 6.6, 23.8, 7.8, 0, 2.4, 'crate');
+  m.box(16.6, 10.2, 17.8, 12.6, 0, 1.2, 'crate');
+  m.box(25.6, 12.6, 26.6, 13.6, 0, 1.1, 'barrel');
+  m.box(26, -5.6, 27.2, -4.4, 0, 1.2, 'crate');
+  m.box(13.4, -4, 14.6, -2.8, 0, 1.2, 'crate');
+  // quay: the legs of two gantry cranes, bollards
+  for (const [z, a] of [[-19, 31.4], [-11, 31.4], [14, 31.4], [22, 31.4], [-19, 36.4], [-11, 36.4], [14, 36.4], [22, 36.4]]) m.box(a, z, a + 0.9, z + 0.9, 0, 13, 'crane');
+  m.decorAdd('crane', { x0: 31.85, x1: 36.85, z0: -18.55, z1: -10.55, y: 13 });
+  m.decorAdd('crane', { x0: 31.85, x1: 36.85, z0: 14.45, z1: 22.45, y: 13 });
+  for (const z of [-26, -4, 8, 28]) m.box(37, z, 37.5, z + 0.5, 0, 0.6, 'metal_dark');
+  m.box(33.4, 2, 35.8, 3.2, 0, 1.2, 'crate');
+  m.box(32.6, -25.6, 35.6, -25, 0, 1, 'concrete');
+  // road and yards
+  m.box(-6.4, -14.6, -3.4, -14, 0, 1, 'concrete');
+  m.box(2.2, -14.6, 5.2, -14, 0, 1, 'concrete');
+  m.box(-1.5, -20.6, 1.5, -20, 0, 1, 'concrete');
+  m.box(-3.6, 10.4, 0.4, 12.4, 0, 1.6, 'truck');
+  m.box(0.4, 10.4, 2, 12.4, 0, 2.3, 'truck');
+  m.box(4.4, 5, 5, 8, 0, 1, 'concrete');
+  m.box(-6.4, 18.6, -3.4, 19.2, 0, 1, 'concrete');
+  m.box(3.4, 18.6, 6.4, 19.2, 0, 1, 'concrete');
+  C(-26, -21, true, 'blue'); C(-26, -21, true, 'red', 2.6); C(-17.4, -24, false, 'green'); C(11.6, -22, true, 'red'); C(20.4, -25, false, 'blue'); C(20.4, -25, false, 'blue', 2.6);
+  C(-37.4, 1, false, 'green'); C(-37.4, 1, false, 'green', 2.6);
+  m.box(-33.8, -13.4, -32.6, -11, 0, 1.2, 'crate');
+  m.box(-36.4, -6, -35.2, -4.8, 0, 1.2, 'crate');
+  m.box(-32.4, 18.8, -31.2, 21.2, 0, 1.2, 'crate');
+  m.car(-32, -27, true, 'car_white');
+  m.car(26, 26.6, true, 'car_blue');
+  C(-21, 21.6, true, 'blue'); C(-13, 26, true, 'red'); C(9.4, 21.4, true, 'green'); C(9.4, 21.4, true, 'red', 2.6); C(17.6, 25.6, false, 'blue');
+  m.box(27.6, 20.6, 28.8, 21.8, 0, 1.2, 'crate');
+  m.box(27.4, -15.4, 28.4, -14.4, 0, 1.1, 'barrel');
+  for (const [x, z, i] of [[-25.5, 7.5, 1.3], [-19.2, 3, 1.1], [-23, -4.6, 1.2], [-12, -3, 1], [-12, 7, 1], [-12, 13, 0.8], [-19.6, 12.6, 1]]) m.hang(x, z, 4.3, 0xfff0d8, i);
+  m.hang(-1, 0, 2.9, 0xfff0d8, 0.7);
+  return m.finish();
+}
+
 export const MAPS = {
   nightfall: nightfall(),
   dune: dune(),
   highrise: highrise(),
+  breakwater: breakwater(),
 };
 
-export const MAP_LIST = ['nightfall', 'dune', 'highrise'];
+export const MAP_LIST = ['nightfall', 'dune', 'highrise', 'breakwater'];

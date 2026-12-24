@@ -1,14 +1,14 @@
 // Renders the menu pictures from the game itself: maps (full and small) and every weapon with every sight, and the two operators.
-//   node tools/ui_images.mjs [maps|guns|ops] [--port=3000] [--only=ak,pdw]
+//   node tools/ui_images.mjs [maps|guns|ops] [--port=3000] [--only=ak,pdw or map names]
 import fs from 'node:fs'; import { launch } from './cdp.mjs';
 const port = (process.argv.find((a) => a.startsWith('--port=')) || '=3000').split('=')[1], what = process.argv[2] && !process.argv[2].startsWith('--') ? process.argv[2] : 'maps guns ops', dir = new URL('../client/assets/ui/', import.meta.url); fs.mkdirSync(dir, { recursive: true });
 const only = (process.argv.find((a) => a.startsWith('--only=')) || '').slice(7).split(',').filter(Boolean);
-const V = { nightfall: [-17.5, 1.7, -24, -2.62, 0.07], dune: [-17, 1.7, -15, -2.15, 0.05], highrise: [10, 1.62, -14, 2.4, -0.03] };
+const V = { nightfall: [-17.5, 1.7, -24, -2.62, 0.07], dune: [-17, 1.7, -15, -2.15, 0.05], highrise: [10, 1.62, -14, 2.4, -0.03], breakwater: [2, 1.7, -28, -2.2, 0.16] };
 const b = await launch({ width: 1920, height: 1080 }), put = (n, s) => { const d = Buffer.from(s.split(',')[1], 'base64'); fs.writeFileSync(new URL(n + '.webp', dir), d); console.log(n, Math.round(d.length / 1024) + ' KB'); };
 try {
   await b.goto(`http://localhost:${port}/dev.html?q=high`); await b.until('window.ready', 8000);
   await b.eval(`window.grab = (w, h, q) => { const c = document.createElement('canvas'); c.width = w; c.height = h; const x = c.getContext('2d'); x.imageSmoothingQuality = 'high'; x.drawImage(r.canvas, 0, 0, w, h); return c.toDataURL('image/webp', q); }`);
-  if (/maps/.test(what)) for (const [id, v] of Object.entries(V)) { await b.eval(`await load('${id}')`); const s = JSON.parse(await b.eval(`view(${v.join()}, 80); return JSON.stringify([grab(1920, 1080, .8), (view(${v.join()}, 1), grab(520, 293, .78))])`)); put(id, s[0]); put(id + '_s', s[1]); }
+  if (/maps/.test(what)) for (const [id, v] of Object.entries(V)) { if (only.length && !only.includes(id)) continue; await b.eval(`await load('${id}')`); const s = JSON.parse(await b.eval(`view(${v.join()}, 80); return JSON.stringify([grab(1920, 1080, .8), (view(${v.join()}, 1), grab(520, 293, .78))])`)); put(id, s[0]); put(id + '_s', s[1]); }
   if (/guns/.test(what)) {
     await b.eval(`await load('highrise'); const g = await import('/js/gfx/guns.js'), c = await import('/shared/constants.js'), k = await import('/js/gfx/core.js'), T = THREE; window.gunPic = (id, o, W, H, q) => {
       const s = new T.Scene(), m = id === 'pistol' ? r.vm.gun.clone() : g.gunMesh(id, o).clone(); m.traverse((n) => { n.layers.set(0); n.visible = true; n.frustumCulled = false; if (n.isMesh && id !== 'pistol') n.material = k.gunMat; else if (n.isMesh) n.material = r.vm.p11.parts[r.vm.pm.indexOf(n.material)].mat; }); m.position.set(0, 0, 0); m.rotation.set(0, 0, 0); s.add(m); s.updateMatrixWorld(true); const box = new T.Box3().setFromObject(m), ct = box.getCenter(new T.Vector3()); const p = new T.Group(); p.position.set(-26, 1.7, 0); p.rotation.set(id === 'device' ? 0.42 : 0.1, id === 'device' ? 0.38 : Math.PI / 2 + 0.32, 0); s.add(p); p.add(m); m.position.copy(ct).negate(); s.updateMatrixWorld(true);

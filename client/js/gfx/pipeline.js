@@ -5,7 +5,7 @@ import * as THREE from 'three';
 
 const VS = 'varying vec2 vUv; void main() { vUv = uv; gl_Position = vec4(position.xy, 0., 1.); }';
 const pass = (fs, uniforms) => new THREE.ShaderMaterial({ vertexShader: VS, fragmentShader: 'varying vec2 vUv;\n' + fs, uniforms, depthTest: false, depthWrite: false, toneMapped: false });
-const rt = (w, h, o = {}) => new THREE.WebGLRenderTarget(w, h, { format: THREE.RGBFormat, type: THREE.UnsignedInt101111Type, depthBuffer: false, generateMipmaps: false, ...o });
+const rt = (w, h, o = {}) => new THREE.WebGLRenderTarget(w, h, { format: THREE.RGBFormat, type: THREE.UnsignedInt101111Type, depthBuffer: false, resolveDepthBuffer: false, generateMipmaps: false, ...o });      // nobody reads the depth, and resolving it is slow on Windows
 
 export class Pipeline {
   constructor(gl) {
@@ -55,7 +55,7 @@ void main() {
     if (!this.ext) take(Math.min(60, frameMs) * 0.8, this.scale); if (!this.auto) { this.scale = 1; return; } if (!this.full) return;
     const v = Math.max(this.min, Math.min(1, Math.sqrt(Math.max(0, (1000 / this.target * 0.74 / this.full - 0.25) / 0.75)))); if (v < this.scale - 0.015) this.scale = v; else if (v > this.scale + 0.03 && --this.hold < 0) { this.scale = Math.min(v, this.scale + 0.02); this.hold = 8; }
   }
-  region() { const w = Math.round(this.w * this.scale / 8) * 8 || 8, h = Math.max(8, Math.round(this.h * Math.min(1, w / this.w))), W = Math.min(this.w, w), H = Math.min(this.h, h); this.hdr.viewport.set(0, 0, W, H); this.hdr.scissor.set(0, 0, W, H); this.hdr.scissorTest = W < this.w || H < this.h; this.u.sc.value.set(W / this.w, H / this.h); this.u.mx.value.set((W - 0.5) / this.w, (H - 0.5) / this.h); return this.hdr; }
+  region() { const w = Math.round(this.w * this.scale / 8) * 8 || 8, h = Math.max(8, Math.round(this.h * Math.min(1, w / this.w))), W = Math.min(this.w, w), H = Math.min(this.h, h); this.hdr.viewport.set(0, 0, W, H); this.u.sc.value.set(W / this.w, H / this.h); this.u.mx.value.set((W - 0.5) / this.w, (H - 0.5) / this.h); return this.hdr; }
 
   finish() {
     if (this.bloom || this.u.scope.value.w > 0) {
