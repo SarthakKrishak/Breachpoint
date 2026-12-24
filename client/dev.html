@@ -1,0 +1,15 @@
+<!doctype html><meta charset="utf-8"><title>Renderer test bench</title><style>html,body{margin:0;background:#000;overflow:hidden}canvas{width:100vw;height:100vh;display:block}</style><canvas id="view"></canvas>
+<script type="importmap">{ "imports": { "three": "/vendor/three/three.module.js", "three/addons/": "/vendor/three-addons/" } }</script>
+<script type="module">
+// Used by tools/shots.mjs: renders maps, weapons and operators from fixed views.
+import { Renderer } from '/js/render.js';
+import { MAPS } from '/shared/maps.js';
+import { buildWorld } from '/shared/sim.js';
+import * as THREE from 'three';
+const q = new URLSearchParams(location.search), settings = { quality: q.get('q') || 'medium', hfov: 100, dynRes: false };
+const r = new Renderer(document.getElementById('view'), settings); Object.assign(window, { r, THREE, settings, MAPS });
+window.load = async (id, mode = 'normal') => { const w = buildWorld(MAPS[id], mode); window.world = w; return r.loadMap(MAPS[id], w, mode); };
+window.st = { visible: false, ads: false, adsTime: 0.2, speed: 0, mdx: 0, mdy: 0, lean: 0, crouch: false, phase: 0 };
+window.view = (x, y, z, yaw, pitch, n = 40) => { for (let i = 0; i < n; i++) { r.setView(x, y, z, yaw, pitch); r.update(1 / 60, st); } r.render(16); };
+window.ready = true;
+</script>

@@ -1,0 +1,83 @@
+# BREACHPOINT
+
+A tactical FPS that runs in the browser: short rounds, one life each, walls you can shoot through, breach or reinforce, and guns with real optics. There is no install for players and no build step.
+
+## Run
+
+```bash
+npm install
+npm start          # http://localhost:3000   (PORT=8080 npm start for another port)
+```
+
+## Play with friends
+
+1. Play → Play with friends → **Create room**. Pick 1v1 to 5v5, map, mode, and whether bots fill empty places.
+2. Press **Copy invite link** and send it, or tell your friends the five-letter code. They only need a desktop browser.
+3. Choose teams, then the host presses **Start match**. It waits until everybody has loaded.
+
+Rooms are online: friends can be anywhere. When you play on your own computer, creating a room opens a free Cloudflare quick tunnel and puts its address in the invite link. No account is needed, only the tool itself, once: `winget install --id Cloudflare.cloudflared`. The address changes each time, and it closes ten minutes after the last room or when the server stops. Until then anyone with it can open the game. Your computer must stay on during the match.
+
+To run the game permanently, put it on a server near the players and start it with `PUBLIC_URL=https://your.address npm start`. Invite links then use that address and no tunnel is opened.
+
+A player who refreshes or drops out gets the same seat back; a bot covers it meanwhile. Friends can also join a running match. `node tools/partytest.js` tests all of this against a running server.
+
+
+- **Play against bots** runs entirely in the browser.
+- **Play online** uses the Node server for matchmaking (1v1 to 5v5) and authoritative matches. Seats that stay empty for 15 seconds are filled with bots.
+
+Restart the server after changing anything in `shared/` or `server/`.
+
+## Controls
+
+Every key, mouse button and the wheel can be changed under Controls, in the menu or from the pause screen.
+
+| | | | |
+|---|---|---|---|
+| WASD | Move | F | Plant, defuse, reinforce, take a weapon |
+| Shift | Walk quietly | G | Breach charge |
+| C / Z | Crouch / prone | 3 / 4 | Frag / flashbang |
+| Q / E | Lean | V | Melee |
+| Left / right mouse | Fire / aim | X | Fire mode |
+| R | Reload | B | Loadout and sights (freeze time only) |
+
+## Test
+
+```bash
+npm test                                    # bot matches on every map, round start and device rules, malformed traffic
+node tools/simtest.js elite arena           # another bot level or mode
+node tools/nettest.js 4 2v2                 # online test, server must be running
+node tools/perf.mjs dune medium --vsync=1   # frame times of a real 5v5 in Chrome, server must be running
+node tools/shots.mjs out "dune-.*"          # screenshots of fixed viewpoints
+```
+
+## Layout
+
+```
+shared/   simulation, used by both the browser and the server
+  constants.js  weapons, tuning, bot levels      maps.js      the three maps, as data
+  sim.js        rounds, combat, objectives       physics.js   boxes, breakable panels, raycasts
+  movement.js   movement and lean                bot.js nav.js  bots and pathfinding
+  protocol.js   compact snapshot encoding        arena.js     arena spawns and weapon tables
+server/index.js  static files, matchmaking, 60 Hz match rooms
+client/
+  js/main.js    menus, settings, queue           js/game.js   prediction, interpolation, events
+  js/hud.js     HUD, radar, scoreboard           js/input.js  key bindings, pointer lock
+  js/room.js    private room screen
+  js/audio.js   positional sound, announcer      js/net.js    local and online connections
+  js/reload.js  reload timing shared by animation and sound
+  js/render.js  scene, operators, shadows        js/gfx/      materials, props, guns, effects, frame pipeline
+tools/    tests, light baker, asset preparation, screenshots
+```
+
+## After changing a map
+
+Lighting is baked. When walls, lamps or materials in `shared/maps.js` change:
+
+```bash
+node tools/bake.mjs dune --fine       # writes client/assets/light/dune.bin
+node tools/ui_images.mjs maps         # refreshes the menu pictures (server must be running)
+```
+
+Guns, footsteps, announcer and music are mastered by `tools/build_sounds.mjs`; its header explains how to run it.
+
+Third-party assets and their licences are listed in `client/assets/CREDITS.md`. `PLAN.md` holds the design and the change history.

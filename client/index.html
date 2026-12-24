@@ -1,0 +1,169 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Breachpoint: tactical shooter in your browser</title>
+<meta name="description" content="Break walls, hold angles, plant the device. Round-based tactical shooting against bots or other players, right in the browser.">
+<meta name="theme-color" content="#101214">
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="preload" href="/assets/fonts/saira.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="/css/style.css">
+<script type="importmap">{ "imports": { "three": "/vendor/three/three.module.js", "three/addons/": "/vendor/three-addons/" } }</script>
+<link rel="modulepreload" href="/js/main.js"><link rel="modulepreload" href="/vendor/three/three.module.js">
+</head>
+<body class="menu">
+<svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs>
+  <symbol id="i-home" viewBox="0 0 24 24"><path d="M12 3 2 12h3v9h5v-6h4v6h5v-9h3z"/></symbol>
+  <symbol id="i-gear" viewBox="0 0 24 24"><path d="m10 2-.5 2.7-1.8.8-2.3-1.6-2 2.1L5 8.300l-.7 1.700L1.500 10.500v3l2.800.5.700 1.700L3.400 18l2.100 2.100 2.300-1.600 1.700.7.500 2.800h3l.5-2.800 1.800-.7 2.300 1.600 2-2.100-1.500-2.300.7-1.700 2.700-.5v-3l-2.700-.5-.8-1.700 1.600-2.300L17.500 3.900l-2.300 1.600-1.700-.8L13 2zm1.500 6.500a3.500 3.500 0 1 1 0 7 3.500 3.500 0 0 1 0-7z"/></symbol>
+  <symbol id="i-hp" viewBox="0 0 24 24"><path d="M9 3h6v6h6v6h-6v6H9v-6H3V9h6z"/></symbol>
+  <symbol id="i-skull" viewBox="0 0 24 24"><path d="M12 2a8.500 8.500 0 0 0-8.500 8.500c0 3 1.300 4.700 3 5.800V20h2v-2h1.500v2h1.300v-2h1.400v2H14v-2h1.500v2h2v-3.700c1.700-1.100 3-2.800 3-5.800A8.500 8.500 0 0 0 12 2zM8.500 9a2.100 2.100 0 1 1 0 4.200 2.100 2.100 0 0 1 0-4.200zm7 0a2.100 2.100 0 1 1 0 4.200 2.100 2.100 0 0 1 0-4.200zM12 13l1.200 2.300h-2.400z"/></symbol>
+  <symbol id="i-head" viewBox="0 0 24 24"><path d="M10.500 3C6.700 3 4 5.700 4 9.300c0 2 .8 3.300 1.700 4.500.6.800.8 1.700.8 2.700v4h7v-3h2.700c1 0 1.500-.6 1.500-1.500v-2.700l1.800-.7-1.700-3.400C17.500 5.500 14.500 3 10.500 3z"/><path d="M13 9.500h9M17.500 5v9" stroke="currentColor" stroke-width="1.600" fill="none"/></symbol>
+  <symbol id="i-frag" viewBox="0 0 24 24"><path d="M9 2h5l5 3.500-1 1.500-3.500-1.500V7c3 1 4.500 3.600 4.500 7 0 4.400-3 8-7 8s-7-3.600-7-8c0-3.400 1.500-6 4-7z"/></symbol>
+  <symbol id="i-flash" viewBox="0 0 24 24"><path d="M9 2h5l4 3-1 1.500-3-1.500h-1v2h2.500v13.500h-7V7H11V5H9zm-.5 8v1.500h7V10zm0 6v1.500h7V16z" fill-rule="evenodd"/></symbol>
+  <symbol id="i-breach" viewBox="0 0 24 24"><path d="M4 6h16v12H4zm3 2.500v7h4v-7zm6 0V10h4V8.500zM13 12v1.200h4V12z" fill-rule="evenodd"/><path d="M8 6V3h8v3" fill="none" stroke="currentColor" stroke-width="1.600"/></symbol>
+  <symbol id="i-wall" viewBox="0 0 24 24"><path d="M3 4h8v4.500H3zm10 0h8v4.500h-8zM3 10h4v4.500H3zm6 0h6v4.500H9zm8 0h4v4.500h-4zM3 16h8v4.500H3zm10 0h8v4.500h-8z"/></symbol>
+  <symbol id="i-knife" viewBox="0 0 48 24"><path d="M2 14c9-5 20-7 29-6.500V14zM32 6.500h2.500v2l11 .8c1 2 .4 3.900-1 4.700l-10-.4v2.200H32z"/></symbol>
+  <symbol id="i-device" viewBox="0 0 24 24"><path d="M3 7h18v13H3zm2.500 2.500V13H14V9.500zm11 0v2h2v-2zm0 3.500v2h2v-2zM5.500 15v2.500H14V15zm11 1.500v1.500h2v-1.500z" fill-rule="evenodd"/><path d="M7 7V4h10v3" fill="none" stroke="currentColor" stroke-width="1.500"/></symbol>
+  <symbol id="i-atk" viewBox="0 0 48 48"><path d="M24 2 43 13v22L24 46 5 35V13zm0 4.600L9 15.300v17.400l15 8.700 15-8.700V15.300z" fill-rule="evenodd"/><path d="M26.500 11 15 26h7l-2 11 13-16h-7.500z"/></symbol>
+  <symbol id="i-def" viewBox="0 0 48 48"><path d="M24 2 43 13v22L24 46 5 35V13zm0 4.600L9 15.300v17.400l15 8.700 15-8.700V15.300z" fill-rule="evenodd"/><path d="m24 11 10 4v8c0 7-4 11-10 14-6-3-10-7-10-14v-8zm0 4.300V32c3.700-2.300 6-5 6-9.500v-5z" fill-rule="evenodd"/></symbol>
+  <symbol id="i-nightfall" viewBox="0 0 48 48"><path d="M29 8a16 16 0 1 0 11 24A17 17 0 0 1 29 8z"/><path d="M35 12l1.200 3 3 1.200-3 1.200L35 20.500l-1.200-3.100-3-1.200 3-1.200z"/></symbol>
+  <symbol id="i-dune" viewBox="0 0 48 48"><path d="M24 9a8 8 0 0 1 8 8 8 8 0 0 1-1.500 4.700L24 18l-9 5.500A8 8 0 0 1 24 9zM4 36c8-3 13-11 20-14 6 4 12 11 20 14v3H4z"/></symbol>
+  <symbol id="i-highrise" viewBox="0 0 48 48"><path d="M17 6h14v36H17zm4 4v3h2v-3zm4 0v3h2v-3zm-4 6v3h2v-3zm4 0v3h2v-3zm-4 6v3h2v-3zm4 0v3h2v-3zm-4 6v3h2v-3zm4 0v3h2v-3zM8 20h7v22H8zm25-5h7v27h-7z" fill-rule="evenodd"/></symbol>
+  <symbol id="i-any" viewBox="0 0 48 48"><path d="M10 14h7c8 0 7 20 15 20h3v-5l8 7-8 7v-5h-3c-11 0-9-20-15-20h-7zm22 0h3V9l8 7-8 7v-5h-3c-2.500 0-4 2-5 4.500l-2-4.300C26.500 15.700 28.800 14 32 14zM10 34h7c1.600 0 2.800-1.200 3.700-3l2 4.200C21.300 36.900 19.500 38 17 38h-7z"/></symbol>
+</defs></svg>
+
+<canvas id="view"></canvas>
+<div id="backdrop" aria-hidden="true"><img id="bg" alt=""></div>
+
+<header id="nav">
+  <div class="sys"><button data-go="home" aria-label="Home" title="Home"><svg><use href="#i-home"/></svg></button><button data-go="settings" aria-label="Settings" title="Settings"><svg><use href="#i-gear"/></svg></button></div>
+  <nav><button data-go="armoury">Loadout</button><button data-go="play">Play</button><button data-go="controls">Controls</button><button data-go="guide">How to play</button></nav>
+  <span id="server-status">Checking server</span>
+</header>
+<div id="notice" class="hidden" role="alert"></div>
+
+<!-- ───────── home -->
+<section id="screen-home" class="screen">
+  <div class="tiles">
+    <a class="wordmark" href="#play" data-go="play">BREACH<i></i>POINT</a>
+    <button class="tile quick" id="quick"><img id="quick-img" alt=""><span><b id="quick-t"></b><small id="quick-s"></small></span><em>Go</em></button>
+    <div class="tile" id="career"></div>
+    <div class="tile tip-tile"><h3>Field note</h3><p id="home-tip"></p></div>
+  </div>
+  <button class="hero" data-go="armoury" aria-label="Open loadout"><img id="hero" src="/assets/ui/op_atk.webp" alt=""><span id="hero-name"></span></button>
+</section>
+
+<!-- ───────── play -->
+<section id="screen-play" class="screen">
+  <div class="subnav" data-opt="kind"><button data-v="online">Matchmaking</button><button data-v="room">Play with friends</button><button data-v="bots">Practice with bots</button></div>
+  <div class="subnav two" data-opt="gameMode"><button data-v="normal">Normal</button><button data-v="arena">Arena</button></div>
+  <div class="lobby">
+    <div class="setup">
+      <p id="mode-note"></p>
+      <div class="field"><label>Teams</label><div class="seg" data-opt="size"><button data-v="1">1v1</button><button data-v="2">2v2</button><button data-v="3">3v3</button><button data-v="5">5v5</button></div></div>
+      <div class="bots-only">
+        <div class="field"><label>Bot difficulty</label><div class="seg" data-opt="botLevel"><button data-v="easy">Easy</button><button data-v="normal">Normal</button><button data-v="hard">Hard</button><button data-v="elite">Elite</button></div></div>
+        <div class="field"><label>Round length</label><div class="seg" data-opt="roundTime"><button data-v="90">1:30</button><button data-v="120">2:00</button><button data-v="180">3:00</button></div></div>
+        <div class="field"><label>Rounds to win</label><div class="seg" data-opt="roundsToWin"><button data-v="2">2</button><button data-v="3">3</button><button data-v="5">5</button></div></div>
+        <div class="field" id="side-row"><label>Start as</label><div class="seg" data-opt="side"><button data-v="atk">Attacker</button><button data-v="def">Defender</button><button data-v="rand">Random</button></div></div>
+      </div>
+      <div class="net-only"><div class="field"><label for="lobby-name">Your name</label><input id="lobby-name" class="input" maxlength="16" autocomplete="off" spellcheck="false"></div></div>
+      <form class="room-only" id="join-form"><div class="field"><label for="join-code">Join with a code</label><div class="row"><input id="join-code" class="input" maxlength="8" autocomplete="off" spellcheck="false" placeholder="ABCDE"><button class="btn">Join</button></div></div></form>
+      <div class="online-only">
+        <p>If nobody joins within 15 seconds, bots take the empty places.</p>
+      </div>
+    </div>
+    <div class="maps" id="maps" role="group" aria-label="Map"></div>
+  </div>
+  <div class="gobar"><span id="go-sum"></span><button class="go" id="deploy">Go</button></div>
+</section>
+
+<!-- ───────── private room -->
+<section id="screen-room" class="screen">
+  <div class="roombar"><div><small>Room code</small><b id="rm-code"></b></div><div id="rm-links"></div><p id="rm-hint"></p></div>
+  <div class="lobby">
+    <div class="setup"><div class="field"><label for="rm-name">Your name</label><input id="rm-name" class="input" maxlength="16" autocomplete="off" spellcheck="false"></div><div id="rm-opts"></div></div>
+    <div><div id="rm-teams"></div><button class="btn hidden" id="rm-swap">Swap the teams</button></div>
+  </div>
+  <div class="gobar"><button class="btn" id="rm-leave">Leave room</button><span id="rm-sum"></span><button class="go" id="rm-go">Start match</button></div>
+</section>
+
+<!-- ───────── loadout -->
+<section id="screen-armoury" class="screen sheet"><div class="page arm">
+  <div class="buy" id="arm-list"></div>
+  <div class="arm-view"><div class="arm-head"><h2 id="arm-name"></h2><span id="arm-cls"></span></div><img id="arm-img" alt=""><div class="arm-cols"><div id="arm-stats"></div><div><h4>Sight</h4><div class="chips" id="arm-optics"></div><p id="arm-note"></p></div></div></div>
+</div></section>
+
+<!-- ───────── guide -->
+<section id="screen-guide" class="screen sheet"><div class="page">
+  <button class="btn back" data-back>Back to match</button>
+  <div class="guide">
+    <div><h3>Normal</h3>
+      <p><b class="atk">Attackers</b> carry the device to site A or B, hold <kbd data-key="use"></kbd> for 4 seconds to plant it, then protect it for 40 seconds. Get away before it blows: the blast kills within about 10 metres.</p>
+      <p><b class="def">Defenders</b> stop the plant until time runs out, or hold <kbd data-key="use"></kbd> for 6 seconds to defuse. Eliminating the other team also wins the round.</p>
+      <p>Each round starts with 10 seconds of freeze time. Nobody can move, so choose your weapon (<kbd data-key="loadout"></kbd>) and plan. Once it goes live, the loadout is locked and defenders can reinforce two walls each. Teams swap sides at half time.</p>
+      <h3>Arena</h3><p>Both teams spawn at opposite ends with a table of weapons. You have 10 seconds to look at one and press <kbd data-key="use"></kbd> to take it. Then fight, and be the last team standing.</p></div>
+    <div><h3>Walls</h3><p>Drywall and barricades break where you hit them. Shoot a sight line, smash a gap with <kbd data-key="melee"></kbd>, or open a doorway with a breach charge (<kbd data-key="gadget"></kbd>). Only charges and grenades make large holes, and reinforced walls hold against everything.</p>
+      <p>Bullets pass through thin wood and plaster and lose damage on the way. Concrete stops them.</p>
+      <h3>Shooting</h3><p>Every automatic gun has a fixed spray pattern, so pull against it. Stop before you shoot: running and jumping ruin your aim, crouching and aiming improve it. Tap the opposite direction to stop at once. Being hit slows you down.</p>
+      <p>Hold <kbd data-key="walk"></kbd> to walk silently. Reload before the magazine is empty to keep the chambered round and save time.</p></div>
+    <div><h3>Keys</h3><dl class="keys" id="guide-keys"></dl><button class="btn" data-go="controls">Change controls</button></div>
+  </div>
+  <h3>Credits</h3><p class="small">Gun recordings: The Free Firearm Sound Library (CC0). Footsteps: congusbongus and contributors (CC-BY 3.0), Fantozzi, HaelDB (CC0). Announcer: Kokoro speech model (Apache 2.0). Surfaces, skies and props: Poly Haven (CC0). Operator: Soldier from the three.js examples. Typeface: Saira (OFL). The full list is in <a href="/assets/CREDITS.md" target="_blank" rel="noopener">CREDITS</a>.</p>
+</div></section>
+
+<!-- ───────── settings: every tab is built by main.js -->
+<section id="screen-settings" class="screen sheet"><div class="subnav" id="set-tabs" role="tablist"></div><div class="page narrow">
+  <button class="btn back" data-back>Back to match</button>
+  <p id="controls-note" role="status"></p>
+  <div id="settings"></div>
+</div></section>
+
+<!-- ───────── queue, loading -->
+<section id="screen-queue" class="screen"><div class="box queue"><h2 id="queue-title">Searching for a match</h2><p id="queue-sub"></p><div class="qbar"><i id="q-bar"></i></div><p id="q-text"></p><button class="btn" id="cancel-queue">Cancel</button></div></section>
+<section id="screen-loading" class="screen"><div class="loading"><svg id="load-em"><use href="#i-nightfall"/></svg><div><h2 id="load-map"></h2><p id="load-mode"></p></div><p class="tip" id="load-tip"></p></div><div class="lbar"><i id="load-bar"></i></div></section>
+
+<!-- ───────── HUD -->
+<div id="hud" class="hidden">
+  <div id="crosshair"><i></i><i></i><i></i><i></i><b></b></div>
+  <div id="hitmarker"><i></i><i></i><i></i><i></i></div>
+  <div class="dmg-ind"></div><div class="dmg-ind"></div><div class="dmg-ind"></div><div class="dmg-ind"></div>
+  <div id="topbar">
+    <div class="cards" id="us-cards"></div>
+    <div class="tb-mid"><b id="time">0:00</b><div><b id="us-score">0</b><b id="them-score">0</b></div></div>
+    <div class="cards" id="them-cards"></div>
+  </div>
+  <div id="objective"></div>
+  <canvas id="minimap" width="264" height="264"></canvas>
+  <div id="perf"></div>
+  <div id="killfeed"></div>
+  <div id="banner"><div class="strip"><svg><use id="banner-em" href="#i-atk"/></svg><div><b id="banner-t"></b><span id="banner-s"></span></div></div><div id="mvp"></div></div>
+  <div id="center"><b id="center-t"></b><span id="center-s"></span></div>
+  <div id="progress"><span id="progress-label"></span><div class="pbar"><i id="progress-fill"></i></div></div>
+  <div id="hint"></div>
+  <div id="vitals">
+    <div class="hp"><svg><use href="#i-hp"/></svg><b id="hp">100</b><div class="hpbar"><i id="hp-fill"></i></div></div>
+    <div class="em"><svg><use id="side-em" href="#i-atk"/></svg><span id="kills"></span></div>
+    <div class="am"><b id="mag">30</b><span id="res">120</span><i id="firemode"></i></div>
+    <span id="stance"></span>
+  </div>
+  <div id="gear">
+    <div class="gw" id="g-prim"><span id="weapon"></span><img id="gi-prim" alt=""></div>
+    <div class="gw" id="g-sec"><img src="/assets/ui/pistol.webp" alt=""></div>
+    <div class="gn"><span id="g-frag"><svg><use href="#i-frag"/></svg><b id="n-frag">1</b></span><span id="g-flash"><svg><use href="#i-flash"/></svg><b id="n-flash">1</b></span><span id="g-gear"><svg><use id="gear-i" href="#i-breach"/></svg><b id="n-gear">1</b></span></div>
+  </div>
+  <div id="spectate"><b id="spec-killed"></b><div id="spec-row"><span id="spec-name"></span><small>Click to watch another teammate</small></div></div>
+</div>
+
+<!-- ───────── overlays: Game.setUi() decides which one is visible -->
+<div id="overlay-loadout" class="overlay hidden"><div class="buybox"><div class="buy-head"><span id="lo-note"></span><b id="lo-time"></b></div><div class="buy" id="lo-weapons"></div><h4>Sight</h4><div class="chips" id="lo-optics"></div><button class="btn" id="lo-close">Close</button></div><img id="lo-op" alt=""></div>
+<div id="overlay-score" class="overlay hidden"><div class="box wide"><div class="box-head"><h2 id="sb-map"></h2><span id="sb-mode"></span></div><div class="teams" id="sb-teams"></div></div></div>
+<div id="overlay-pause" class="overlay hidden"><div class="menu-box"><h2 id="p-map"></h2><p id="p-mode"></p><button id="p-resume">Resume</button><button data-go="controls">Controls</button><button data-go="settings">Settings</button><button data-go="guide">How to play</button><button id="p-leave">Leave match</button></div></div>
+<div id="overlay-end" class="overlay hidden"><div class="box wide"><div class="end-head"><div><h2 id="end-result"></h2><p id="end-sub"></p></div><b id="end-score"></b></div><div class="teams" id="end-teams"></div><div class="end-go"><button class="btn" id="end-home">Main menu</button><button class="go" id="end-again">Play again</button><span id="end-wait" class="hidden">Waiting for the host to start the next match</span></div></div></div>
+<button id="prompt" class="hidden">Click to play</button>
+
+<noscript><p style="position:fixed;inset:0;z-index:99;background:#101214;color:#e6e4de;display:grid;place-items:center">Breachpoint needs JavaScript and WebGL 2.</p></noscript>
+<script type="module" src="/js/main.js"></script>
+</body>
+</html>

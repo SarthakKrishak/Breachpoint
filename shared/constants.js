@@ -1,0 +1,225 @@
+// Shared tuning constants — used by both client and server.
+
+export const TICK_RATE = 60;
+export const DT = 1 / TICK_RATE;
+
+
+export const PLAYER = {
+  radius: 0.32,
+  height: 1.8,
+  crouchHeight: 1.2,
+  proneHeight: 0.55,
+  eyeOffset: 0.17,         // eye is this far below the top of the body
+  runSpeed: 4.6,
+  walkSpeed: 2.2,
+  crouchSpeed: 2.0,
+  proneSpeed: 0.9,
+  adsSpeedMult: 0.7,
+  accel: 14,
+  counter: 26,             // braking when you press the opposite direction (counter-strafing)
+  landSlow: 0.3,           // seconds of slower movement after a jump, so hopping never beats running
+  airAccel: 2.5,
+  gravity: 20,
+  jumpVel: 6.2,
+  stepHeight: 0.52,
+  leanDist: 0.45,
+  maxHp: 100,
+  vaultMin: 0.55,          // ledges between these heights (above the feet) can be vaulted with jump
+  vaultMax: 1.45,
+  vaultSpeed: 3.4,
+};
+
+export const PHASE = {
+  WARMUP: 'warmup',
+  PREP: 'prep',
+  ACTION: 'action',
+  ROUND_END: 'roundEnd',
+  MATCH_END: 'matchEnd',
+};
+// Nobody can move, shoot or be hurt outside a running round; the loadout can only be changed during freeze time.
+export const isFrozen = (phase) => phase !== PHASE.ACTION && phase !== PHASE.ROUND_END;
+
+export const MODES = {
+  normal: { id: 'normal', name: 'Normal', desc: 'Attack / defend. Plant or defuse the device, reinforce and breach.' },
+  arena: { id: 'arena', name: 'Arena', desc: 'Team elimination. Spawn opposite, grab a weapon off the table and fight.' },
+};
+
+export const TIMING = {
+  warmup: 3,
+  prep: 10,            // freeze time: everybody holds their spawn, looks around and picks a loadout
+  pick: 10,            // the same in arena, with the weapon table
+  roundEnd: 5,
+  plantTime: 4,
+  defuseTime: 6,
+  deviceTimer: 40,
+  reinforceTime: 2,
+  breachFuse: 2.5,
+  meleeCooldown: 0.65,
+};
+
+export const LIMITS = {
+  reinforcePerPlayer: 2,
+  breachPerPlayer: 1,
+  frags: 1,
+  flashes: 1,
+};
+
+// v0: muzzle velocity (m/s). drag: velocity lost per metre (fraction). pen: penetration power (see MAT_PEN).
+// ads: seconds to aim down sights. optics: R6-style optic choices (first = default).
+// chamber: closed-bolt guns keep a round chambered, so a tactical reload gives mag + 1.
+// reload = tactical (round chambered), reloadEmpty = bolt has to be released / racked as well.
+// recoil: vertical kick per shot (rad), recoilYaw: horizontal drift, recover: share of the kick that settles back.
+// headMult 4.2 => every bullet weapon except shotgun pellets kills with a headshot (R6 style)
+export const WEAPONS = {
+  rifle: {
+    id: 'rifle', name: 'AR-7', cls: 'ASSAULT RIFLE', cal: '5.56×45', slot: 0, auto: true, modes: ['auto', 'semi'],
+    damage: 34, rpm: 720, mag: 30, reserve: 120, chamber: true, reload: 2.2, reloadEmpty: 2.8, v0: 880, drag: 0.0011, pen: 1.0,
+    hipSpread: 0.032, adsSpread: 0.0012, moveSpread: 0.034, bloomPerShot: 0.0018, bloomMax: 0.011,
+    recoil: 0.0125, recoilYaw: 0.0052, recover: 0.55, range: 45, falloff: 0.35, headMult: 4.2,
+    speedMult: 1.0, ads: 0.28, pellets: 1, optics: ['holo','reddot','reflex','x15','x20','x25'],
+  },
+  smg: {
+    id: 'smg', name: 'VX-9', cls: 'SUBMACHINE GUN', cal: '9×19', slot: 0, auto: true, modes: ['auto', 'semi'],
+    damage: 25, rpm: 900, mag: 32, reserve: 128, chamber: true, reload: 1.9, reloadEmpty: 2.4, v0: 400, drag: 0.0022, pen: 0.5,
+    hipSpread: 0.024, adsSpread: 0.003, moveSpread: 0.011, bloomPerShot: 0.0016, bloomMax: 0.012,
+    recoil: 0.0085, recoilYaw: 0.0058, recover: 0.6, range: 22, falloff: 0.45, headMult: 4.2,
+    speedMult: 1.07, ads: 0.22, pellets: 1, optics: ['reddot','holo','reflex','x15'],
+  },
+  shotgun: {
+    id: 'shotgun', name: 'BR-12', cls: 'PUMP SHOTGUN', cal: '12 GA', slot: 0, auto: false, action: 'pump',
+    damage: 17, rpm: 72, mag: 7, reserve: 28, chamber: true, reload: 0.55, shell: 0.5, v0: 400, drag: 0.006, pen: 0.3,
+    hipSpread: 0.052, adsSpread: 0.036, moveSpread: 0.008, bloomPerShot: 0, bloomMax: 0,
+    recoil: 0.055, recoilYaw: 0.012, recover: 0.75, range: 11, falloff: 0.72, headMult: 1.5,
+    speedMult: 0.97, ads: 0.28, pellets: 9, optics: ['iron','reddot','holo'],
+  },
+  dmr: {
+    id: 'dmr', name: 'DMR-4', cls: 'MARKSMAN RIFLE', cal: '7.62×51', slot: 0, auto: false,
+    damage: 64, rpm: 280, mag: 20, reserve: 60, chamber: true, reload: 2.6, reloadEmpty: 3.2, v0: 840, drag: 0.0008, pen: 1.5,
+    hipSpread: 0.055, adsSpread: 0.0005, moveSpread: 0.046, bloomPerShot: 0.0025, bloomMax: 0.012,
+    recoil: 0.028, recoilYaw: 0.007, recover: 0.65, range: 80, falloff: 0.15, headMult: 4.2,
+    speedMult: 0.92, ads: 0.38, pellets: 1, optics: ['x30','x20','x15'],
+  },
+  lmg: {
+    id: 'lmg', name: 'HL-60', cls: 'LIGHT MACHINE GUN', cal: '7.62×51', slot: 0, auto: true,
+    damage: 38, rpm: 640, mag: 80, reserve: 160, reload: 4.6, reloadEmpty: 5.4, v0: 820, drag: 0.0009, pen: 1.35,
+    hipSpread: 0.044, adsSpread: 0.0022, moveSpread: 0.042, bloomPerShot: 0.0016, bloomMax: 0.015,
+    recoil: 0.0115, recoilYaw: 0.0075, recover: 0.5, range: 45, falloff: 0.35, headMult: 4.2,
+    speedMult: 0.87, ads: 0.46, pellets: 1, optics: ['holo','reddot','x20','x25'],
+  },
+  sniper: {
+    id: 'sniper', name: 'BX-90', cls: 'BOLT-ACTION SNIPER', cal: '.338', slot: 0, auto: false, action: 'bolt',
+    damage: 105, rpm: 44, mag: 5, reserve: 20, chamber: true, reload: 3.0, reloadEmpty: 3.9, v0: 915, drag: 0.0005, pen: 2.6,
+    hipSpread: 0.08, adsSpread: 0.0, moveSpread: 0.075, bloomPerShot: 0, bloomMax: 0,
+    recoil: 0.07, recoilYaw: 0.012, recover: 0.8, range: 120, falloff: 0.1, headMult: 4.2,
+    speedMult: 0.85, ads: 0.48, pellets: 1, optics: ['x50','x30'],
+  },
+  pistol: {
+    id: 'pistol', name: 'P-11', cls: 'PISTOL', cal: '9×19', slot: 1, auto: false,
+    damage: 32, rpm: 420, mag: 13, reserve: 52, chamber: true, reload: 1.5, reloadEmpty: 1.9, v0: 365, drag: 0.0024, pen: 0.42,
+    hipSpread: 0.02, adsSpread: 0.003, moveSpread: 0.011, bloomPerShot: 0.004, bloomMax: 0.016,
+    recoil: 0.02, recoilYaw: 0.005, recover: 0.7, range: 25, falloff: 0.4, headMult: 4.2,
+    speedMult: 1.1, ads: 0.18, pellets: 1, optics: ['iron'],
+  },
+};
+
+// Hit zones (multiplies damage; heads use the weapon's headMult)
+export const ZONES = { head: 1, chest: 1.0, stomach: 1.15, leg: 0.72 };
+
+// Penetration cost per metre of material. A bullet passes through when pen > cost × thickness.
+export const MAT_PEN = {
+  drywall: 1.2, plaster: 1.6, plywood: 1.8, wood: 2.2, crate: 0.62, partition: 1.2, desk: 0.5, desk_dark: 0.5, table: 1.6, sofa: 0.7,
+  counter: 1.5, rack: 0.95, metal: 1.4, metal_dark: 3.5, glass_dark: 0.5, barrel: 1.3, planter: 5, palm: 3.2, ceiling: 1.2,
+  car_blue: 0.75, car_red: 0.75, car_white: 0.75, truck: 1.0, container_red: 0.95, container_blue: 0.95, container_green: 0.95,
+};
+export const PEN_DEFAULT = 14;       // brick, concrete, stone, sandstone, earth …
+
+// Seeded bullet spread so the shooter's client can draw exactly the tracer the server simulates.
+export function spreadOffset(seq, pellet, spread) {
+  let h = Math.imul((seq + 1) * 73856093 ^ (pellet + 1) * 19349663, 0x5bd1e995);
+  h ^= h >>> 15; h = Math.imul(h, 0x27d4eb2d); h ^= h >>> 13;
+  const a = (h >>> 0) / 4294967296;
+  h = Math.imul(h ^ 0x9e3779b9, 0x85ebca6b); h ^= h >>> 16;
+  const m = spread * Math.sqrt((h >>> 0) / 4294967296);
+  return [Math.cos(a * Math.PI * 2) * m, Math.sin(a * Math.PI * 2) * m];
+}
+
+// Total spread (radians) for a shot. st: {ads 0..1, speed, air, crouch, prone, bloom, walk}
+export function shotSpread(def, st) {
+  const ads = st.ads || 0;
+  let s = def.hipSpread + (def.adsSpread - def.hipSpread) * ads;
+  const mv = Math.min(1, Math.max(0, (st.speed - 1.5) / 2.2));      // accurate below about a third of running speed: stop, then shoot
+  s += def.moveSpread * mv * (st.walk || st.crouch > 0.5 ? 0.6 : 1) * (1 - ads * 0.45);
+  if (st.air) s += 0.07;
+  if (st.prone > 0.5) s *= 0.55; else if (st.crouch > 0.5) s *= 0.78;
+  return s + (st.bloom || 0) * (1 - ads * 0.5);
+}
+
+// R6-style optics. mag = magnification (whole view zooms by focal length, like Siege).
+export const OPTICS = {
+  iron:   { id: 'iron',   name: 'Iron sights',   mag: 1.08, kind: 'iron' },
+  reddot: { id: 'reddot', name: 'Red dot',  mag: 1.12, kind: 'reddot', reticle: 'dot' },
+  holo:   { id: 'holo',   name: 'Holographic',     mag: 1.12, kind: 'holo',   reticle: 'holo' },
+  reflex: { id: 'reflex', name: 'Reflex',   mag: 1.12, kind: 'reflex', reticle: 'reflex' },
+  x15:    { id: 'x15',    name: 'Compact prism',    mag: 1.5,  kind: 'prism',  reticle: 'dotring' },
+  x20:    { id: 'x20',    name: 'Prism scope',    mag: 2.0,  kind: 'prism',  reticle: 'cross' },
+  x25:    { id: 'x25',    name: 'Combat scope',    mag: 2.5,  kind: 'acog',   reticle: 'chevron' },
+  x30:    { id: 'x30',    name: 'Marksman scope',    mag: 3.0,  kind: 'acog',   reticle: 'dmr' },
+  x50:    { id: 'x50',    name: 'Sniper scope',    mag: 5.0,  kind: 'sniper', reticle: 'sniper' },
+};
+export function opticFor(weaponId, prefs = {}) {
+  const w = WEAPONS[weaponId] || WEAPONS.pistol;
+  const want = prefs[weaponId];
+  return OPTICS[w.optics.includes(want) ? want : w.optics[0]];
+}
+
+export const PRIMARIES = ['rifle', 'smg', 'shotgun', 'dmr', 'lmg'];
+export const ARENA_WEAPONS = ['rifle', 'smg', 'shotgun', 'dmr', 'lmg', 'sniper'];
+
+// Spray patterns: the sideways kick of every shot in a magazine, always the same, so they can be learned.
+// Each climbs almost straight at first and then swings left and right.
+const SPRAY = {
+  rifle: [0, 0.1, 0.15, 0.1, -0.15, -0.3, -0.45, -0.6, -0.7, -0.5, -0.1, 0.4, 0.8, 1, 1, 0.8, 0.5, 0.1, -0.4, -0.9, -1.1, -1, -0.7, -0.2, 0.4, 0.9, 1, 0.6, 0.1, -0.3],
+  smg: [0, -0.1, -0.2, 0.2, 0.4, 0.6, 0.6, 0.3, -0.2, -0.6, -0.9, -0.9, -0.5, 0, 0.5, 0.9, 1, 0.7, 0.2, -0.4, -0.8, -1, -0.7, -0.2, 0.3, 0.8, 1, 0.6, 0, -0.5, -0.8, -0.4],
+  lmg: [0, 0.2, 0.3, 0.5, 0.5, 0.2, -0.2, -0.6, -0.9, -1, -0.8, -0.3, 0.3, 0.8, 1.1, 1, 0.6, 0, -0.6, -1, -1.1, -0.7, 0, 0.7],
+};
+export function recoilKick(def, shotIdx) {
+  const v = def.recoil * (shotIdx < 1 ? 1.35 : shotIdx < 4 ? 1.2 : shotIdx < 9 ? 1 : shotIdx < 14 ? 0.6 : 0.4), s = SPRAY[def.id];
+  return [v, def.recoilYaw * (s ? s[shotIdx % s.length] * 1.35 : Math.sin(shotIdx * 1.9 + def.id.length) * 0.6)];
+}
+
+export const PANEL = {
+  size: 0.25,
+  softHp: 28,
+  barricadeHp: 14,
+  meleeDamage: 120,
+  bulletPanelMult: 0.9,
+};
+
+export const BREACH = {
+  radius: 1.35,
+  playerRadius: 4.0,
+  playerDamage: 140,
+};
+
+// planted device: lethal within about 10 m in the open, hurts up to its full radius
+export const DEVICE = { radius: 20, damage: 500, wallRadius: 5 };
+
+export const NADES = {
+  frag:  { id: 'frag',  name: 'FRAG',  fuse: 2.6, radius: 7.5, damage: 150, wall: 1.5 },
+  flash: { id: 'flash', name: 'FLASH', fuse: 1.5, radius: 16, blind: 3.2 },
+  throwSpeed: 15, cooldown: 0.9, size: 0.06,
+};
+
+export const BOT_LEVELS = {
+  easy:   { name: 'Easy',   react: 0.75, aimErr: 0.11,  turn: 3.2, head: 0.10, strafe: 0.2, spreadMult: 1.6, burst: 0.25 },
+  normal: { name: 'Normal', react: 0.45, aimErr: 0.055, turn: 5.5, head: 0.25, strafe: 0.6, spreadMult: 1.2, burst: 0.35 },
+  hard:   { name: 'Hard',   react: 0.28, aimErr: 0.028, turn: 8.5, head: 0.45, strafe: 0.85, spreadMult: 1.0, burst: 0.5 },
+  elite:  { name: 'Elite',  react: 0.17, aimErr: 0.014, turn: 13,  head: 0.65, strafe: 1.0, spreadMult: 0.9, burst: 0.7 },
+};
+
+export const MELEE = { range: 1.7, damage: 55 };
+
+export const BOT_NAMES = [
+  'Viper', 'Ghost', 'Ridge', 'Falcon', 'Nomad', 'Ember', 'Sable', 'Hex', 'Bolt', 'Onyx',
+  'Kestrel', 'Drift', 'Talon', 'Jinx', 'Brick', 'Cipher', 'Moth', 'Raven', 'Vandal', 'Static',
+];
