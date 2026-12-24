@@ -4,7 +4,7 @@
 Recorded by Ben Jaszczak, Brian Nelson, Kevin Heras and Matthew Nanney.
 https://opengameart.org/content/the-free-firearm-sound-library
 Mixed and mastered with `tools/build_sounds.mjs` (close and distant microphone of each gun):
-AR-15 → AR-7, Carl Gustav M45 → VX-9, Benelli Nova → BR-12, SKS → DMR-4, AK-47 and SKS → HL-60, Tikka T3 → BX-90, Walther PPQ → P-11. The library's `CD` folder adds body to the P-11 and VX-9. Explosions are built from the Tikka, Nova and Mosin Nagant recordings.
+AR-15 → AR-7, Carl Gustav M45 → VX-9, Benelli Nova → BR-12, SKS → DMR-4, AK-47 and SKS → HL-60, Tikka T3 → BX-90, Walther PPQ → P-11, AK-47 → KR-47, AR-15 and Savage 10 → FB-5, PPSh → PD-7, Mossberg → SB-12, 1911 → HC-45, Smith & Wesson 642 → RM-44. The library's `CD` folder adds body to the P-11 and VX-9. Explosions are built from the Tikka, Nova and Mosin Nagant recordings.
 
 ## Footsteps
 Layered from three sets, kept in `tools/sources/`:

@@ -1,5 +1,6 @@
 // Match HUD. Elements are looked up once and only touched when their value changes.
-import { WEAPONS, OPTICS, opticFor } from '/shared/constants.js';
+import { WEAPONS, OPTICS, ITEMS, NADES, NADE_SLOTS, SIDEARMS, held, opticFor } from '/shared/constants.js';
+import { badge, arenaName } from './badge.js';
 import { keyName } from './input.js';
 
 const $ = (id) => document.getElementById(id), esc = (t) => String(t).replace(/[<>&"]/g, ''), icon = (n) => `<svg><use href="#i-${n}"/></svg>`;
@@ -10,7 +11,7 @@ export const REASONS = { eliminated: 'All opponents eliminated', time: 'The time
 export class Hud {
   constructor(g) {
     this.g = g; this.v = {}; this.el = {}; this.timers = []; this.slow = 0; this.mmT = 0; this.cards = new Map();
-    for (const e of document.querySelectorAll('#hud [id]')) this.el[e.id] = e; this.el.hud = $('hud'); this.dmg = [...document.querySelectorAll('.dmg-ind')]; this.dmgI = 0; this.ctx = this.el.minimap.getContext('2d'); for (const id of ['killfeed', 'us-cards', 'them-cards']) this.el[id].textContent = ''; for (const id of ['center', 'banner', 'hint', 'progress', 'objective', 'spectate']) this.show(id, false);
+    for (const e of document.querySelectorAll('#hud [id]')) this.el[e.id] = e; this.el.hud = $('hud'); this.dmg = [...document.querySelectorAll('.dmg-ind')]; this.dmgI = 0; this.ctx = this.el.minimap.getContext('2d'); for (const id of ['killfeed', 'us-cards', 'them-cards']) this.el[id].textContent = ''; for (const id of ['center', 'banner', 'hint', 'progress', 'objective', 'spectate', 'cook', 'lineup']) this.show(id, false);
     this.el.hud.classList.remove('hidden');
   }
   destroy() { this.el.hud.classList.add('hidden'); this.timers.forEach(clearTimeout); }
@@ -27,10 +28,18 @@ export class Hud {
   hit(head, kill) { const e = this.el.hitmarker; e.className = (head ? 'head ' : '') + (kill ? 'kill' : ''); this.anim('hitmarker'); }
   damage(rel) { const e = this.dmg[this.dmgI = (this.dmgI + 1) % this.dmg.length]; e.style.setProperty('--a', `${-rel}rad`); e.classList.remove('show'); void e.offsetWidth; e.classList.add('show'); }
   center(t, s, sub = '') { this.text('center-t', t); this.text('center-s', sub); this.show('center', true); this.later('c', s, () => this.show('center', false)); }
+  // the fuse of a grenade in the hand: a ring that burns down around the crosshair
+  cook(left, fuse) { const on = left > 0; this.show('cook', on); if (!on) return; const k = Math.round(left / fuse * 100); if (this.v.ck !== k) { this.v.ck = k; this.el['cook-ring'].style.strokeDashoffset = 100 - k; } this.text('cook-t', left.toFixed(1)); this.cls('cook', 'hot', left < 1.3); }
+  // who is playing, shown before the first round
+  lineup(on) {
+    this.show('lineup', on); if (!on || !this.g.latest) return; const g = this.g, us = g.me.team, team = (t) => { const q = g.latest.sides[t]; return `<div class="lu ${q}"><h3><svg><use href="#i-${q}"/></svg>${g.sideName(q)}</h3>${g.roster.filter((r) => r.team === t).map((r) => `<div class="lc ${r.id === g.myId ? 'me' : ''}">${r.ar >= 0 ? badge(r.ar) : `<img src="/assets/ui/face_${q}.webp" alt="">`}<span><b>${esc(r.name).replace(' [BOT]', '')}</b><small>${r.ar >= 0 ? arenaName(r.ar) + ' arena' : 'CPU'}</small></span></div>`).join('')}</div>`; };
+    this.html('lineup', `${team(us)}<div class="vs">VS<small>${esc(g.map.name)}</small></div>${team(1 - us)}`);
+  }
+  arenaBadge(id) { const r = this.g.roster.find((x) => x.id === id); return r && r.ar >= 0 ? badge(r.ar) : ''; }
   // round result: which side won, why, and who did the most for it
   result(side, title, sub, mvp, s) {
     this.show('center', false); this.text('banner-t', title); this.text('banner-s', sub); this.attr('banner-em', 'href', `#i-${side || 'def'}`); this.side('banner', side);
-    this.html('mvp', mvp ? `<img src="/assets/ui/face_${side}.webp" alt=""><span><b>${esc(mvp.name)}</b> ${mvp.why}</span>` : ''); this.show('banner', true); this.anim('banner', 'in'); this.later('b', s, () => this.show('banner', false));
+    this.html('mvp', mvp ? `<img src="/assets/ui/face_${side}.webp" alt="">${mvp.badge || ''}<span><b>${esc(mvp.name)}</b> ${mvp.why}</span>` : ''); this.show('banner', true); this.anim('banner', 'in'); this.later('b', s, () => this.show('banner', false));
   }
   kill(e) {
     const g = this.g, me = e.a === g.myId || e.v === g.myId, b = (id) => `<b class="${g.sideOf(id)}">${esc(g.nameOf(id))}</b>`, d = document.createElement('div'); d.className = 'kf' + (me ? ' me' : '');
@@ -40,24 +49,24 @@ export class Hud {
 
   update(dt, ms, alive, spec) {
     const g = this.g, s = g.latest, us = g.me.team, them = 1 - us, arena = g.arena, side = s.sides[us], dev = s.dev && s.dev.s === 'planted' ? s.dev : null, live = s.phase === 'action';
-    this.text('time', fmtTime(dev ? dev.left : s.pt)); this.cls('time', 'danger', dev || (live && s.pt < 15));
+    this.text('time', g.training ? fmtTime(g.tr.t) : fmtTime(dev ? dev.left : s.pt)); this.cls('time', 'danger', dev || (live && !g.training && s.pt < 15));
     if (ms) {
-      const def = WEAPONS[ms.w], hp = Math.max(0, ms.hp), mag = Math.min(ms.m, g.mag); this.text('hp', hp); this.width('hp-fill', hp / 100); this.cls('vitals', 'low', hp <= 25 && alive); this.text('mag', mag); this.cls('mag', 'low', mag <= def.mag * 0.25); this.text('res', ms.r);
-      this.text('firemode', ms.rl ? 'Reloading' : def.auto ? (g.semi[ms.w] ? 'Semi' : 'Auto') : ''); this.text('stance', g.me.prone > 0.5 ? 'Prone' : g.me.crouch > 0.5 ? 'Crouched' : '');
+      const def = held(ms.w), hp = Math.max(0, ms.hp), mag = def.item ? (ms.w === 'frag' ? ms.fg : ms.w === 'flash' ? ms.fl : 1) : Math.min(ms.m, g.mag); this.text('hp', hp); this.width('hp-fill', hp / 100); this.cls('vitals', 'low', hp <= 25 && alive); this.text('mag', mag); this.cls('mag', 'low', !def.item && mag <= def.mag * 0.25); this.text('res', def.item ? 0 : g.training ? '∞' : ms.r); this.cls('res', 'gone', def.item); this.cls('mag', 'gone', ms.w === 'device');
+      this.text('firemode', def.item ? '' : ms.rl ? 'Reloading' : def.auto ? (g.semi[ms.w] ? 'Semi' : 'Auto') : ''); this.text('stance', g.me.prone > 0.5 ? 'Prone' : g.me.crouch > 0.5 ? 'Crouched' : '');
     }
     // crosshair: bars sit on the edge of the real spread cone
     const hip = alive && g.r.ads < 0.45 && g.ui === 'live'; this.cls('crosshair', 'off', !hip); if (hip) { const px = Math.max(3, Math.round(g.spread * window.innerHeight / 2 / g.r.baseTan())); if (this.v.gap !== px) { this.v.gap = px; this.el.crosshair.style.setProperty('--gap', px + 'px'); } }
     const act = ms && ms.act; this.show('progress', act); if (act) { this.text('progress-label', { plant: 'Planting the device', defuse: 'Defusing the device', reinforce: 'Reinforcing the wall' }[act]); this.width('progress-fill', ms.ap); }
 
     if ((this.slow -= dt) < 0) {                                        // things that change rarely
-      this.slow = 0.1; this.text('us-score', s.score[us]); this.text('them-score', s.score[them]); for (const [id, q] of [['us-score', side], ['them-score', s.sides[them]], ['vitals', side]]) this.side(id, q); this.attr('side-em', 'href', `#i-${side}`); this.text('kills', g.kills || ''); this.players(s, us);
+      this.slow = 0.1; this.text('us-score', s.score[us]); this.text('them-score', s.score[them]); for (const [id, q] of [['us-score', side], ['them-score', s.sides[them]], ['vitals', side]]) this.side(id, q); this.attr('side-em', 'href', `#i-${side}`); this.text('kills', g.kills || ''); this.players(s, us); if (s.phase === 'warmup' && !g.training) this.lineup(true); if (g.training) { const T = g.tr; this.html('tr', `<div><dt>Kills</dt><dd>${T.kills}</dd></div><div><dt>Accuracy</dt><dd>${T.shots ? Math.min(100, Math.round(T.hits / T.shots * 100)) : 0}%</dd></div><div><dt>Headshots</dt><dd>${T.kills ? Math.round(T.heads / T.kills * 100) : 0}%</dd></div><div><dt>Deaths</dt><dd>${T.deaths}</dd></div>`); }
       if (ms) {
-        const n = side === 'atk' ? ms.br : ms.rf; this.text('weapon', WEAPONS[ms.w].name); this.show('g-prim', ms.p0 || !ms.sl); if (ms.p0) this.attr('gi-prim', 'src', `/assets/ui/${ms.p0}.webp`); this.cls('g-prim', 'on', !ms.sl); this.cls('g-sec', 'on', ms.sl);
-        for (const [k, c] of [['frag', ms.fg], ['flash', ms.fl], ['gear', n]]) { this.text('n-' + k, c); this.cls('g-' + k, 'off', !c); } this.show('g-gear', !arena); this.attr('gear-i', 'href', side === 'atk' ? '#i-breach' : '#i-wall');
+        const n = side === 'atk' ? ms.br : ms.rf; this.text('weapon', held(ms.w).name); this.show('g-prim', ms.p0 || !ms.sl); if (ms.p0) this.attr('gi-prim', 'src', `/assets/ui/${ms.p0}.webp`); this.attr('gi-sec', 'src', `/assets/ui/${ms.p1 || 'pistol'}.webp`); this.cls('g-prim', 'on', !ms.sl); this.cls('g-sec', 'on', ms.sl === 1); this.cls('g-frag', 'on', ms.sl === 2); this.cls('g-flash', 'on', ms.sl === 3);
+        for (const [k, c] of [['frag', ms.fg], ['flash', ms.fl], ['gear', n]]) { this.text('n-' + k, c); this.cls('g-' + k, 'off', !c); } this.show('g-gear', !arena && (side === 'atk' || !g.training)); this.attr('gear-i', 'href', side === 'atk' ? '#i-breach' : '#i-wall');
       }
       const obj = s.phase === 'prep' ? (arena ? 'Pick a weapon from the table' : 'Freeze time') : dev && live ? (side === 'atk' ? `Protect the device at site ${dev.site}` : `Defuse the device at site ${dev.site}`) : ''; this.text('objective', obj); this.show('objective', obj); this.cls('objective', 'hot', dev && live);
-      this.html('hint', alive && ms && !act && g.ui === 'live' ? this.hint(ms, s, side, dev) : ''); this.show('hint', this.v.hint);
-      this.show('spectate', !alive && s.phase !== 'matchEnd' && s.phase !== 'warmup'); if (!alive) { this.text('spec-name', spec ? g.nameOf(spec) : ''); this.show('spec-row', spec); this.text('spec-killed', g.deathText || ''); }
+      this.html('hint', alive && ms && !act && !g.cook && g.ui === 'live' ? this.hint(ms, s, side, dev) : ''); this.show('hint', this.v.hint);
+      this.show('spectate', !alive && s.phase !== 'matchEnd' && s.phase !== 'warmup'); if (!alive) { this.html('spec-name', spec ? this.arenaBadge(spec) + esc(g.nameOf(spec)) : ''); this.show('spec-row', spec); this.text('spec-killed', g.deathText || ''); }
       this.cls('vitals', 'gone', !alive); this.cls('gear', 'gone', !alive); if (g.ui === 'loadout') $('lo-time').textContent = fmtTime(s.pt);
       this.text('perf', g.settings.showFps ? `${g.fps} FPS${g.conn.local ? '' : ` · ${Math.round(g.conn.rtt || 0)} ms`}` : ''); if (g.scoreOpen) this.board($('sb-teams'));
     }
@@ -65,12 +74,14 @@ export class Hud {
   }
   // one card per player beside the clock: health for teammates, a skull for the dead
   players(s, us) {
-    const key = s.sides[0] + s.ps.map((p) => p.id + p.t).join(); if (this.v.cards !== key) { this.v.cards = key; this.cards.clear(); for (const id of ['us-cards', 'them-cards']) this.el[id].textContent = ''; for (const p of s.ps) { const d = document.createElement('div'), q = s.sides[p.t]; d.className = `pc ${q}`; d.innerHTML = `<img src="/assets/ui/face_${q}.webp" alt="">${icon('skull')}${p.t === us ? '<u></u>' : ''}`; this.el[p.t === us ? 'us-cards' : 'them-cards'].append(d); this.cards.set(p.id, { d, u: d.querySelector('u'), al: 1, hp: 100 }); } }
+    const ar = (id) => this.g.roster.find((r) => r.id === id)?.ar ?? -1, key = s.sides[0] + s.ps.map((p) => p.id + p.t + ar(p.id)).join(); if (this.v.cards !== key) { this.v.cards = key; this.cards.clear(); for (const id of ['us-cards', 'them-cards']) this.el[id].textContent = ''; for (const p of s.ps) { const d = document.createElement('div'), q = s.sides[p.t]; d.className = `pc ${q}`; d.innerHTML = `<img src="/assets/ui/face_${q}.webp" alt="">${icon('skull')}${p.t === us ? '<u></u>' : ''}${ar(p.id) >= 0 ? badge(ar(p.id)) : ''}`; this.el[p.t === us ? 'us-cards' : 'them-cards'].append(d); this.cards.set(p.id, { d, u: d.querySelector('u'), al: 1, hp: 100 }); } }
     for (const p of s.ps) { const c = this.cards.get(p.id); if (c.al !== p.al) { c.al = p.al; c.d.classList.toggle('dead', !p.al); } if (c.u && c.hp !== p.hp) { c.hp = p.hp; c.u.style.transform = `scaleX(${Math.max(0, p.hp) / 100})`; } }
   }
 
   hint(ms, s, side, dev) {
-    const g = this.g, k = (a) => `<kbd>${esc(keyName(g.input.code(a)))}</kbd>`, live = s.phase === 'prep' || s.phase === 'action';
+    const g = this.g, k = (a) => `<kbd>${esc(keyName(g.input.code(a)))}</kbd>`, live = s.phase === 'prep' || s.phase === 'action', nade = NADE_SLOTS[ms.sl];
+    if (nade && ms.w === nade && s.phase === 'action' && g.throws < 3) return `Hold ${k('fire')} to pull the pin and aim, let go to throw <small>${NADES[nade].fuse} s fuse</small>`;
+    if (g.training) return g.tr.t < 14 ? `${k('loadout')} Change weapons` : '';
     if (g.arena) { const l = g.looking; if (l) { const w = WEAPONS[l.weapon]; return ms.p0 === w.id ? `${w.name} equipped` : `${k('use')} Take the ${w.name} <small>${w.cls.toLowerCase()}</small>`; } return !ms.p0 && live ? `Look at a weapon on the table and press ${k('use')}` : ''; }
     const site = g.siteAt(g.me.x, g.me.z); if (s.phase === 'action' && side === 'atk' && !s.dev && site) return `Hold ${k('use')} to plant the device`; if (dev && side === 'def' && Math.hypot(dev.x - g.me.x, dev.z - g.me.z) < 1.8) return `Hold ${k('use')} to defuse`;
     const w = live && g.lookWall(); if (w) { if (side === 'def' && ms.rf > 0 && w.kind === 'soft' && !w.reinforced) return `Hold ${k('use')} to reinforce this wall`; if (side === 'atk' && ms.br > 0 && !w.reinforced && s.phase === 'action') return `${k('gadget')} Breach charge &nbsp; ${k('melee')} Smash`; if (w.kind === 'barricade') return `${k('melee')} Smash the barricade`; }
@@ -96,19 +107,20 @@ export class Hud {
 
   // ───────── scoreboard, end screen
   board(el, list) {
-    const g = this.g, s = g.latest, alive = new Map((s?.ps || []).map((p) => [p.id, p.al])), team = (t) => { const q = s ? s.sides[t] : t ? 'def' : 'atk', rows = (list || g.roster).filter((r) => r.team === t).sort((a, b) => b.s - a.s || b.k - a.k); return `<div class="sb-team ${q}"><h4><span>${g.sideName(q)}</span><b>${s ? s.score[t] : 0}</b></h4><table><tr><th>Player</th><th>Kills</th><th>Deaths</th><th>K/D</th><th>Score</th>${g.conn.local ? '' : '<th>Ping</th>'}</tr>${rows.map((r) => `<tr class="${r.id === g.myId ? 'me' : ''} ${alive.get(r.id) || list ? '' : 'dead'}"><td><img src="/assets/ui/face_${q}.webp" alt="">${esc(r.name).replace(' [BOT]', ' <small>BOT</small>')}</td><td>${r.k}</td><td>${r.d}</td><td>${(r.k / Math.max(1, r.d)).toFixed(1)}</td><td>${r.s}</td>${g.conn.local ? '' : `<td>${g.pings?.[r.id] ?? ''}</td>`}</tr>`).join('')}</table></div>`; }, h = team(g.me.team) + team(1 - g.me.team);
+    const g = this.g, s = g.latest, alive = new Map((s?.ps || []).map((p) => [p.id, p.al])), team = (t) => { const q = s ? s.sides[t] : t ? 'def' : 'atk', rows = (list || g.roster).filter((r) => r.team === t).sort((a, b) => b.s - a.s || b.k - a.k); return `<div class="sb-team ${q}"><h4><span>${g.sideName(q)}</span><b>${s ? s.score[t] : 0}</b></h4><table><tr><th>Player</th><th>Kills</th><th>Deaths</th><th>K/D</th><th>Score</th>${g.conn.local ? '' : '<th>Ping</th>'}</tr>${rows.map((r) => `<tr class="${r.id === g.myId ? 'me' : ''} ${alive.get(r.id) || list ? '' : 'dead'}"><td><img src="/assets/ui/face_${q}.webp" alt="">${r.ar >= 0 ? badge(r.ar) : ''}${esc(r.name).replace(' [BOT]', ' <small>CPU</small>')}${r.ar >= 0 ? `<small>${arenaName(r.ar)}</small>` : ''}</td><td>${r.k}</td><td>${r.d}</td><td>${(r.k / Math.max(1, r.d)).toFixed(1)}</td><td>${r.s}</td>${g.conn.local ? '' : `<td>${g.pings?.[r.id] ?? ''}</td>`}</tr>`).join('')}</table></div>`; }, h = team(g.me.team) + team(1 - g.me.team);
     if (el._h !== h) { el._h = h; el.innerHTML = h; }
   }
 
   // ───────── loadout menu, only during freeze time
   loadout() {
-    const g = this.g, id = g.arena ? this.optW || g.mine?.p0 || 'rifle' : this.optW || g.settings.primary || 'rifle', side = g.latest.sides[g.me.team]; $('lo-note').textContent = g.arena ? 'Choose the sight for each weapon on the table' : 'Choose your primary weapon'; $('lo-op').src = `/assets/ui/op_${side}.webp`;
-    $('lo-weapons').innerHTML = buyGrid(id, { all: g.arena }); $('lo-optics').innerHTML = opticButtons(id, opticFor(id, g.settings.optics).id);
-    $('lo-weapons').onclick = (e) => { const w = e.target.closest('button')?.dataset.w; if (!w) return; this.optW = w; if (!g.arena && w !== 'pistol') { g.settings.primary = w; g.save(); } this.loadout(); };
+    const g = this.g, first = (g.training && g.trGun) || g.settings.primary || 'rifle', arm = g.settings.sidearm || 'pistol', id = g.arena ? this.optW || g.mine?.p0 || 'rifle' : this.optW || first, side = g.latest.sides[g.me.team]; $('lo-note').textContent = g.arena ? 'Choose the sight for each weapon on the table' : 'Choose a main weapon and a sidearm'; $('lo-op').src = `/assets/ui/op_${side}.webp`;
+    $('lo-weapons').innerHTML = buyGrid(id, { all: g.arena || g.training, picks: g.arena ? [arm] : [first, arm] }); $('lo-optics').innerHTML = opticButtons(id, opticFor(id, g.settings.optics).id);
+    $('lo-weapons').onclick = (e) => { const w = e.target.closest('button')?.dataset.w; if (!w) return; this.optW = w; if (SIDEARMS.includes(w)) { g.settings.sidearm = w; g.save(); } else if (w === 'sniper') g.trGun = w; else if (!g.arena) { g.trGun = null; g.settings.primary = w; g.save(); } this.loadout(); };
     $('lo-optics').onclick = (e) => { const o = e.target.closest('button')?.dataset.o; if (!o) return; g.settings.optics = { ...g.settings.optics, [id]: o }; g.save(); this.loadout(); };
   }
 }
 
-const cell = (id, on) => `<button class="cell ${id === on ? 'on' : ''}" data-w="${id}"><img src="/assets/ui/${id}.webp" alt=""><b>${WEAPONS[id].name}</b><small>${WEAPONS[id].mag}</small></button>`, fixed = (i, n) => `<div class="cell fixed">${icon(i)}<b>${n}</b></div>`;
-export const buyGrid = (on, { all = false } = {}) => [['Pistols', cell('pistol', on)], ['Mid-tier', ['smg', 'shotgun', 'lmg'].map((w) => cell(w, on)).join('')], ['Rifles', ['rifle', 'dmr', ...(all ? ['sniper'] : [])].map((w) => cell(w, on)).join('')], ['Grenades', fixed('frag', 'Frag') + fixed('flash', 'Flash')]].map(([t, h]) => `<div><h4>${t}</h4>${h}</div>`).join('');
+const cell = (id, on, picks) => `<button class="cell ${id === on ? 'on' : ''} ${picks.includes(id) ? 'pick' : ''}" data-w="${id}"><img src="/assets/ui/${id}.webp" alt=""><b>${WEAPONS[id].name}</b><small>${WEAPONS[id].mag}</small></button>`, fixed = (id) => `<div class="cell fixed"><img src="/assets/ui/${id}.webp" alt=""><b>${ITEMS[id].name}</b></div>`;
+// on: the weapon being looked at. picks: the ones you will carry.
+export const buyGrid = (on, { all = false, picks = [] } = {}) => [['Sidearms', SIDEARMS], ['Close range', ['smg', 'pdw', 'shotgun', 'autosg', 'lmg']], ['Rifles', ['rifle', 'ak', 'bullpup', 'dmr', ...(all ? ['sniper'] : [])]], ['Grenades', null]].map(([t, l]) => `<div><h4>${t}</h4>${l ? l.map((w) => cell(w, on, picks)).join('') : fixed('frag') + fixed('flash')}</div>`).join('');
 export const opticButtons = (id, cur) => WEAPONS[id].optics.map((o) => `<button class="chip ${o === cur ? 'on' : ''}" data-o="${o}"><b>${OPTICS[o].name}</b><small>${OPTICS[o].mag >= 1.4 ? OPTICS[o].mag.toFixed(1) + '× magnification' : 'No magnification'}</small></button>`).join('');

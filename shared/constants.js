@@ -40,12 +40,18 @@ export const PHASE = {
 export const isFrozen = (phase) => phase !== PHASE.ACTION && phase !== PHASE.ROUND_END;
 
 export const MODES = {
-  normal: { id: 'normal', name: 'Normal', desc: 'Attack / defend. Plant or defuse the device, reinforce and breach.' },
-  arena: { id: 'arena', name: 'Arena', desc: 'Team elimination. Spawn opposite, grab a weapon off the table and fight.' },
+  normal: { id: 'normal', name: 'Breach', desc: 'Plant or stop the device, reinforce and break walls.' },
+  arena: { id: 'arena', name: 'Showdown', desc: 'Team elimination. Spawn opposite, grab a weapon off the table and fight.' },
+  training: { id: 'training', name: 'Training', desc: 'Practice alone against targets that keep coming.' },
+};
+// The two teams. Internally the sides are 'atk' and 'def'.
+export const SIDES = {
+  atk: { name: 'Cinderjacks', one: 'Cinderjack', job: 'Plant the device' },
+  def: { name: 'Gatewards', one: 'Gateward', job: 'Hold the sites' },
 };
 
 export const TIMING = {
-  warmup: 3,
+  warmup: 5,           // the line-up is on screen
   prep: 10,            // freeze time: everybody holds their spawn, looks around and picks a loadout
   pick: 10,            // the same in arena, with the weapon table
   roundEnd: 5,
@@ -70,6 +76,7 @@ export const LIMITS = {
 // reload = tactical (round chambered), reloadEmpty = bolt has to be released / racked as well.
 // recoil: vertical kick per shot (rad), recoilYaw: horizontal drift, recover: share of the kick that settles back.
 // headMult 4.2 => every bullet weapon except shotgun pellets kills with a headshot (R6 style)
+// like: the gun whose handling (reload, spray, sounds of the action) a weapon follows
 export const WEAPONS = {
   rifle: {
     id: 'rifle', name: 'AR-7', cls: 'ASSAULT RIFLE', cal: '5.56×45', slot: 0, auto: true, modes: ['auto', 'semi'],
@@ -84,6 +91,34 @@ export const WEAPONS = {
     hipSpread: 0.024, adsSpread: 0.003, moveSpread: 0.011, bloomPerShot: 0.0016, bloomMax: 0.012,
     recoil: 0.0085, recoilYaw: 0.0058, recover: 0.6, range: 22, falloff: 0.45, headMult: 4.2,
     speedMult: 1.07, ads: 0.22, pellets: 1, optics: ['reddot','holo','reflex','x15'],
+  },
+  ak: {
+    id: 'ak', name: 'KR-47', cls: 'ASSAULT RIFLE', cal: '7.62×39', slot: 0, auto: true, modes: ['auto', 'semi'], like: 'rifle',
+    damage: 41, rpm: 600, mag: 30, reserve: 90, chamber: true, reload: 2.4, reloadEmpty: 3.1, v0: 715, drag: 0.0013, pen: 1.25,
+    hipSpread: 0.036, adsSpread: 0.0016, moveSpread: 0.038, bloomPerShot: 0.002, bloomMax: 0.013,
+    recoil: 0.0165, recoilYaw: 0.0066, recover: 0.5, range: 40, falloff: 0.3, headMult: 4.2,
+    speedMult: 0.97, ads: 0.31, pellets: 1, optics: ['iron', 'reddot', 'holo', 'x15', 'x20'],
+  },
+  bullpup: {
+    id: 'bullpup', name: 'FB-5', cls: 'BULLPUP RIFLE', cal: '5.56×45', slot: 0, auto: true, modes: ['auto', 'semi'], like: 'rifle',
+    damage: 30, rpm: 840, mag: 30, reserve: 120, chamber: true, reload: 2.6, reloadEmpty: 3.2, v0: 900, drag: 0.0011, pen: 0.95,
+    hipSpread: 0.028, adsSpread: 0.0014, moveSpread: 0.027, bloomPerShot: 0.0017, bloomMax: 0.011,
+    recoil: 0.0116, recoilYaw: 0.0048, recover: 0.58, range: 40, falloff: 0.35, headMult: 4.2,
+    speedMult: 1.02, ads: 0.25, pellets: 1, optics: ['reflex', 'reddot', 'holo', 'x15', 'x20', 'x25'],
+  },
+  pdw: {
+    id: 'pdw', name: 'PD-7', cls: 'PERSONAL DEFENCE WEAPON', cal: '4.6×30', slot: 0, auto: true, modes: ['auto', 'semi'], like: 'smg',
+    damage: 22, rpm: 1000, mag: 40, reserve: 160, chamber: true, reload: 1.8, reloadEmpty: 2.3, v0: 620, drag: 0.0026, pen: 0.62,
+    hipSpread: 0.021, adsSpread: 0.0034, moveSpread: 0.009, bloomPerShot: 0.0015, bloomMax: 0.012,
+    recoil: 0.0072, recoilYaw: 0.005, recover: 0.6, range: 18, falloff: 0.45, headMult: 4.2,
+    speedMult: 1.09, ads: 0.2, pellets: 1, optics: ['reflex', 'reddot', 'holo'],
+  },
+  autosg: {
+    id: 'autosg', name: 'SB-12', cls: 'AUTO SHOTGUN', cal: '12 GA', slot: 0, auto: false, like: 'smg',
+    damage: 14, rpm: 210, mag: 8, reserve: 32, chamber: true, reload: 2.7, reloadEmpty: 3.3, v0: 400, drag: 0.006, pen: 0.3,
+    hipSpread: 0.06, adsSpread: 0.044, moveSpread: 0.008, bloomPerShot: 0.004, bloomMax: 0.016,
+    recoil: 0.042, recoilYaw: 0.011, recover: 0.7, range: 9, falloff: 0.74, headMult: 1.5,
+    speedMult: 0.94, ads: 0.3, pellets: 9, optics: ['reddot', 'holo', 'reflex'],
   },
   shotgun: {
     id: 'shotgun', name: 'BR-12', cls: 'PUMP SHOTGUN', cal: '12 GA', slot: 0, auto: false, action: 'pump',
@@ -120,7 +155,26 @@ export const WEAPONS = {
     recoil: 0.02, recoilYaw: 0.005, recover: 0.7, range: 25, falloff: 0.4, headMult: 4.2,
     speedMult: 1.1, ads: 0.18, pellets: 1, optics: ['iron'],
   },
+  heavy: {
+    id: 'heavy', name: 'HC-45', cls: 'HEAVY PISTOL', cal: '.45', slot: 1, auto: false, like: 'pistol',
+    damage: 46, rpm: 300, mag: 8, reserve: 40, chamber: true, reload: 1.6, reloadEmpty: 2.0, v0: 260, drag: 0.0022, pen: 0.45,
+    hipSpread: 0.022, adsSpread: 0.0032, moveSpread: 0.012, bloomPerShot: 0.005, bloomMax: 0.018,
+    recoil: 0.03, recoilYaw: 0.007, recover: 0.7, range: 20, falloff: 0.4, headMult: 4.2,
+    speedMult: 1.08, ads: 0.2, pellets: 1, optics: ['iron'],
+  },
+  revolver: {
+    id: 'revolver', name: 'RM-44', cls: 'REVOLVER', cal: '.44', slot: 1, auto: false, like: 'pistol',
+    damage: 66, rpm: 150, mag: 6, reserve: 30, reload: 2.8, reloadEmpty: 2.8, v0: 430, drag: 0.0018, pen: 0.95,
+    hipSpread: 0.026, adsSpread: 0.002, moveSpread: 0.016, bloomPerShot: 0.008, bloomMax: 0.02,
+    recoil: 0.055, recoilYaw: 0.01, recover: 0.72, range: 32, falloff: 0.35, headMult: 4.2,
+    speedMult: 1.06, ads: 0.24, pellets: 1, optics: ['iron'],
+  },
 };
+// Things held in the hands instead of a gun. Slots 2 and 3 are the grenades; the device appears while planting.
+const item = (id, name, slot) => ({ id, name, slot, item: true, cls: 'EQUIPMENT', speedMult: 1.06, ads: 0.3, rpm: 60, recover: 0.5, recoil: 0, recoilYaw: 0, mag: 0, hipSpread: 0.012, adsSpread: 0.012, moveSpread: 0, bloomPerShot: 0, bloomMax: 0, optics: ['iron'] });
+export const ITEMS = { frag: item('frag', 'Frag grenade', 2), flash: item('flash', 'Flashbang', 3), device: item('device', 'Device', -1) };
+export const NADE_SLOTS = { 2: 'frag', 3: 'flash' };
+export const held = (id) => WEAPONS[id] || ITEMS[id] || WEAPONS.pistol;
 
 // Hit zones (multiplies damage; heads use the weapon's headMult)
 export const ZONES = { head: 1, chest: 1.0, stomach: 1.15, leg: 0.72 };
@@ -172,13 +226,17 @@ export function opticFor(weaponId, prefs = {}) {
   return OPTICS[w.optics.includes(want) ? want : w.optics[0]];
 }
 
-export const PRIMARIES = ['rifle', 'smg', 'shotgun', 'dmr', 'lmg'];
-export const ARENA_WEAPONS = ['rifle', 'smg', 'shotgun', 'dmr', 'lmg', 'sniper'];
+export const PRIMARIES = ['rifle', 'ak', 'bullpup', 'smg', 'pdw', 'shotgun', 'autosg', 'dmr', 'lmg'];
+export const SIDEARMS = ['pistol', 'heavy', 'revolver'];
+export const ARENA_WEAPONS = ['rifle', 'ak', 'bullpup', 'smg', 'pdw', 'shotgun', 'autosg', 'dmr', 'lmg', 'sniper'];
 
 // Spray patterns: the sideways kick of every shot in a magazine, always the same, so they can be learned.
 // Each climbs almost straight at first and then swings left and right.
 const SPRAY = {
   rifle: [0, 0.1, 0.15, 0.1, -0.15, -0.3, -0.45, -0.6, -0.7, -0.5, -0.1, 0.4, 0.8, 1, 1, 0.8, 0.5, 0.1, -0.4, -0.9, -1.1, -1, -0.7, -0.2, 0.4, 0.9, 1, 0.6, 0.1, -0.3],
+  ak: [0, 0.05, 0.15, 0.3, 0.45, 0.5, 0.3, 0, -0.4, -0.8, -1.1, -1.2, -1, -0.6, -0.1, 0.5, 1, 1.2, 1.1, 0.7, 0.2, -0.3, -0.8, -1.1, -1, -0.5, 0.1, 0.7, 1, 0.8],
+  bullpup: [0, -0.1, -0.15, 0, 0.2, 0.4, 0.55, 0.5, 0.2, -0.2, -0.6, -0.9, -0.9, -0.6, -0.1, 0.4, 0.8, 0.9, 0.6, 0.1, -0.4, -0.8, -0.9, -0.5, 0, 0.5, 0.8, 0.6, 0.1, -0.4],
+  pdw: [0, 0.15, 0.3, 0.2, -0.1, -0.4, -0.6, -0.5, -0.1, 0.4, 0.8, 0.9, 0.5, 0, -0.5, -0.9, -0.9, -0.4, 0.2, 0.7, 1, 0.7, 0.1, -0.5],
   smg: [0, -0.1, -0.2, 0.2, 0.4, 0.6, 0.6, 0.3, -0.2, -0.6, -0.9, -0.9, -0.5, 0, 0.5, 0.9, 1, 0.7, 0.2, -0.4, -0.8, -1, -0.7, -0.2, 0.3, 0.8, 1, 0.6, 0, -0.5, -0.8, -0.4],
   lmg: [0, 0.2, 0.3, 0.5, 0.5, 0.2, -0.2, -0.6, -0.9, -1, -0.8, -0.3, 0.3, 0.8, 1.1, 1, 0.6, 0, -0.6, -1, -1.1, -0.7, 0, 0.7],
 };
@@ -204,17 +262,19 @@ export const BREACH = {
 // planted device: lethal within about 10 m in the open, hurts up to its full radius
 export const DEVICE = { radius: 20, damage: 500, wallRadius: 5 };
 
+// fuse: seconds from pulling the pin (holding fire) to the bang, in the hand or in the air
 export const NADES = {
-  frag:  { id: 'frag',  name: 'FRAG',  fuse: 2.6, radius: 7.5, damage: 150, wall: 1.5 },
-  flash: { id: 'flash', name: 'FLASH', fuse: 1.5, radius: 16, blind: 3.2 },
-  throwSpeed: 15, cooldown: 0.9, size: 0.06,
+  frag:  { id: 'frag',  name: 'FRAG',  fuse: 4, radius: 7.5, damage: 150, wall: 1.5 },
+  flash: { id: 'flash', name: 'FLASH', fuse: 2.8, radius: 16, blind: 3.2 },
+  throwSpeed: 15, cooldown: 0.5, size: 0.06, gravity: 12, windup: 0.2, equip: 0.45,
 };
 
 export const BOT_LEVELS = {
-  easy:   { name: 'Easy',   react: 0.75, aimErr: 0.11,  turn: 3.2, head: 0.10, strafe: 0.2, spreadMult: 1.6, burst: 0.25 },
-  normal: { name: 'Normal', react: 0.45, aimErr: 0.055, turn: 5.5, head: 0.25, strafe: 0.6, spreadMult: 1.2, burst: 0.35 },
-  hard:   { name: 'Hard',   react: 0.28, aimErr: 0.028, turn: 8.5, head: 0.45, strafe: 0.85, spreadMult: 1.0, burst: 0.5 },
-  elite:  { name: 'Elite',  react: 0.17, aimErr: 0.014, turn: 13,  head: 0.65, strafe: 1.0, spreadMult: 0.9, burst: 0.7 },
+  // react: seconds from noticing somebody to the first shot. see: how quickly a figure is noticed (1 = average person). turn: rad/s
+  easy:   { name: 'Easy',   react: 0.65, see: 0.6, aimErr: 0.11,  turn: 4,   head: 0.10, strafe: 0.2, spreadMult: 1.6, burst: 0.25 },
+  normal: { name: 'Normal', react: 0.4,  see: 1,   aimErr: 0.055, turn: 6.5, head: 0.25, strafe: 0.6, spreadMult: 1.2, burst: 0.35 },
+  hard:   { name: 'Hard',   react: 0.27, see: 1.6, aimErr: 0.028, turn: 9.5, head: 0.45, strafe: 0.85, spreadMult: 1.0, burst: 0.5 },
+  elite:  { name: 'Elite',  react: 0.18, see: 2.4, aimErr: 0.014, turn: 14,  head: 0.65, strafe: 1.0, spreadMult: 0.9, burst: 0.7 },
 };
 
 export const MELEE = { range: 1.7, damage: 55 };

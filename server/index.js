@@ -13,6 +13,8 @@ import { DT, PHASE, TIMING } from '../shared/constants.js';
 import { encodeSnap } from '../shared/protocol.js';
 import { Parties } from './party.js';
 import { Tunnel } from './tunnel.js';
+import { Ranks, rankKey } from './ranks.js';
+import { arenaOf } from '../shared/ranks.js';
 
 // Snapshot rate: every simulation tick (60Hz) by default. Lower (e.g. SNAP_HZ=30) to save bandwidth.
 const SNAP_EVERY = 1 / Math.max(10, Math.min(60, +process.env.SNAP_HZ || 60)) - 1e-4;
@@ -69,6 +71,9 @@ async function serve(req, res) {
 }
 const end = (res, code, text, type = 'text/plain') => { res.writeHead(code, { 'Content-Type': type, 'Cache-Control': 'no-store' }); res.end(text); };
 const server = http.createServer((req, res) => { serve(req, res).catch((err) => { console.error('[http]', err.message); if (!res.headersSent) end(res, 500, 'server error'); else res.destroy(); }); });
+
+const ranks = new Ranks(rankKey(ROOT));
+const arenaIndex = (client) => arenaOf(client.rank.pts);
 
 // ───────────────────────────── matchmaking
 const MODES = { '1v1': 1, '2v2': 2, '3v3': 3, '5v5': 5 };
@@ -127,11 +132,13 @@ function createRoom(gameMode, mode, clients) {
 const LOAD_WAIT = 25000;        // the first round waits this long for players who are still loading
 const anyMap = () => MAP_LIST[Math.floor(Math.random() * MAP_LIST.length)];
 
-function openMatch(opts, people, fill, party) {
+// cpus: true fills every empty place with bots, a list adds exactly those ({ team, name })
+function openMatch(opts, people, cpus, party) {
   const sim = new Sim(opts), mode = `${opts.teamSize}v${opts.teamSize}`;
   const room = { id: 'r' + nextId++, sim, clients: new Set(), waiting: new Set(), waitTold: 0, holdUntil: performance.now() + LOAD_WAIT, mode, party, lastSnap: 0, pingAt: 0, emptyAt: 0 };
-  const seats = people.map((q) => [q.client, sim.addPlayer({ id: q.client.id, name: q.name, team: q.team }).id]);
-  if (fill) for (let t = 0; t < 2; t++) for (let n = [...sim.players.values()].filter((p) => p.team === t).length; n < opts.teamSize; n++) sim.addBot(t, opts.botLevel);
+  const seats = people.map((q) => [q.client, sim.addPlayer({ id: q.client.id, name: q.name, team: q.team, arena: arenaIndex(q.client) }).id]);
+  if (Array.isArray(cpus)) for (const c of cpus) sim.addBot(c.team, opts.botLevel, c.name);
+  else if (cpus) for (let t = 0; t < 2; t++) for (let n = [...sim.players.values()].filter((p) => p.team === t).length; n < opts.teamSize; n++) sim.addBot(t, opts.botLevel);
   rooms.add(room);
   for (const [c, pid] of seats) enter(room, c, pid);
   console.log(`[room ${room.id}] ${opts.mode} ${mode} on ${opts.mapId} — ${people.length} human(s)${party ? `, party ${party.code}` : ''}`);
@@ -149,11 +156,22 @@ function leaveMatch(client, dropped = false) {
   const room = client.room;
   if (!room) return;
   client.room = null;
+  // walking out of a ranked match that has begun costs points
+  if (!room.party && !room.settled && room.sim.round > 0) { const foes = [...room.clients].some((c) => c !== client && teamOf(room, c) !== teamOf(room, client)); send(client.ws, ranks.message(client.rank, { change: ranks.quit(client.rank, !foes), left: true })); }
   room.sim.replaceWithBot(client.pid);
   room.clients.delete(client); room.waiting.delete(client);
   if (room.clients.size) return;
   if (dropped && room.party) room.emptyAt = performance.now();      // give a refresh the chance to come back
   else closeRoom(room);
+}
+
+const teamOf = (room, c) => room.sim.players.get(c.pid)?.team;
+// The match is over: arena points for everybody who played it to the end.
+function settle(room) {
+  if (room.settled) return; room.settled = true;
+  const people = [...room.clients].map((client) => { const p = room.sim.players.get(client.pid); return p && { client, rank: client.rank, team: p.team, k: p.kills, d: p.deaths }; }).filter(Boolean);
+  const done = ranks.settle(people, room.sim.winner, !room.party);
+  for (const { who, change } of done) send(who.client.ws, ranks.message(who.rank, { change }));
 }
 
 function closeRoom(room) {
@@ -166,24 +184,24 @@ function closeRoom(room) {
 
 // ───────────────────────────── private rooms
 const parties = new Parties({
-  send, cleanName, links: linksFor,
+  send, cleanName, links: linksFor, arena: arenaIndex,
   match: {
     leave: leaveMatch, close: closeRoom,
     start(party, members) {
       const o = party.opts;
       party.room = openMatch({ mapId: o.mapId === 'any' ? anyMap() : o.mapId, mode: o.gameMode, teamSize: o.size, botLevel: o.botLevel, roundTime: o.roundTime, roundsToWin: o.roundsToWin },
-        members.map((m) => { m.pid = m.client.id; return { client: m.client, name: m.name, team: m.team }; }), o.fill, party);
+        members.map((m) => { m.pid = m.client.id; return { client: m.client, name: m.name, team: m.team }; }), party.cpus, party);
     },
     // Coming back, or arriving late: your own seat first, then a bot's, then an empty one.
     join(party, m) {
       const { room } = party, { sim } = room, own = sim.players.get(m.pid), kept = new Set(party.members.map((q) => q.pid));
-      if (own?.isBot) { sim.takeOver(own.id, m.name); enter(room, m.client, own.id); return null; }
+      if (own?.isBot) { sim.takeOver(own.id, m.name, false, arenaIndex(m.client)); enter(room, m.client, own.id); return null; }
       const all = [...sim.players.values()], teams = [m.team, 1 - m.team];
       const bot = teams.map((t) => all.find((p) => p.team === t && p.isBot && !kept.has(p.id))).find(Boolean);
-      if (bot) { sim.takeOver(bot.id, m.name, true); m.pid = bot.id; m.team = bot.team; } else {
+      if (bot) { sim.takeOver(bot.id, m.name, true, arenaIndex(m.client)); m.pid = bot.id; m.team = bot.team; } else {
         const t = teams.find((k) => all.filter((p) => p.team === k).length < sim.opts.teamSize);
         if (t === undefined) return 'The match is full. You can join the next one.';
-        sim.addPlayer({ id: m.client.id, name: m.name, team: t }); m.pid = m.client.id; m.team = t;
+        sim.addPlayer({ id: m.client.id, name: m.name, team: t, arena: arenaIndex(m.client) }); m.pid = m.client.id; m.team = t;
       }
       enter(room, m.client, m.pid);
       return null;
@@ -206,7 +224,7 @@ const wss = new WebSocketServer({ server, maxPayload: 16 * 1024 });
 wss.on('connection', (ws, req) => {
   // disable Nagle buffering so small input/snapshot packets go out immediately
   try { ws._socket.setNoDelay(true); } catch { /* ignore */ }
-  const client = { id: 'p' + nextId++, ws, name: 'Player', room: null, pid: null, member: null, queued: null, queuedAt: 0, rtt: 0, late: null, local: /^(localhost|127\.0\.0\.1|\[::1\])(:|$)/.test(req.headers.host || '') };
+  const client = { id: 'p' + nextId++, rank: ranks.open(), ws, name: 'Player', room: null, pid: null, member: null, queued: null, queuedAt: 0, rtt: 0, late: null, local: /^(localhost|127\.0\.0\.1|\[::1\])(:|$)/.test(req.headers.host || '') };
   ws.alive = true; ws.on('pong', () => { ws.alive = true; }); ws.on('error', () => {});
   send(ws, { t: 'hello', id: client.id, online: wss.clients.size });
   let budget = 0, second = -1;
@@ -231,6 +249,11 @@ wss.on('connection', (ws, req) => {
         client.queuedAt = Date.now() / 1000;
         queues[`${gameMode}:${mode}`].push(client);
         pumpQueues();
+        break;
+      }
+      case 'rank': {      // the browser shows its record, once, before anything else
+        if (client.room || client.ranked) return;
+        client.ranked = true; client.rank = ranks.open(msg.token); send(ws, ranks.message(client.rank)); if (client.member) parties.tell(client.member.party);
         break;
       }
       case 'cancel': leaveQueue(client); send(ws, { t: 'cancelled' }); break;
@@ -269,6 +292,7 @@ function runRoom(room, steps, now) {
     if (c.late) { send(c.ws, { ...snap, ev: [...c.late, ...(snap.ev || [])] }); c.late = null; } else send(c.ws, text ||= JSON.stringify(snap));
   }
   if (sim.phase === PHASE.MATCH_END) {
+    settle(room);
     if (room.party) parties.matchEnded(room.party, room);
     if (!room.endAt) room.endAt = now + 30000; else if (now > room.endAt) closeRoom(room);
   }

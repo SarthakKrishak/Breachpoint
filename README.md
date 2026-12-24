@@ -11,7 +11,7 @@ npm start          # http://localhost:3000   (PORT=8080 npm start for another po
 
 ## Play with friends
 
-1. Play → Play with friends → **Create room**. Pick 1v1 to 5v5, map, mode, and whether bots fill empty places.
+1. Play → Play with friends → **Create room**. Pick 1v1 to 5v5, map and mode, and add CPUs to empty places if you like. Only the host sees these settings.
 2. Press **Copy invite link** and send it, or tell your friends the five-letter code. They only need a desktop browser.
 3. Choose teams, then the host presses **Start match**. It waits until everybody has loaded.
 
@@ -44,10 +44,16 @@ Every key, mouse button and the wheel can be changed under Controls, in the menu
 | Left / right mouse | Fire / aim | X | Fire mode |
 | R | Reload | B | Loadout and sights (freeze time only) |
 
+## Arenas (ranks)
+
+Ranked matches, and private rooms with real players on both teams, move a player through eight arenas from Drywall to Breachpoint. The server has no database: it signs each player's record and the browser keeps it. So points belong to one browser, and clearing its data starts over.
+
+On a hosted server, set the environment variable `RANK_SECRET` to a long random text and never change it: with another key, all records start at zero. On your own computer the key is made once and saved in `.rank-secret`, which git ignores.
+
 ## Test
 
 ```bash
-npm test                                    # bot matches on every map, round start and device rules, malformed traffic
+npm test                                    # bot matches on every map, round start and device rules, grenades, training, arena points, malformed traffic
 node tools/simtest.js elite arena           # another bot level or mode
 node tools/nettest.js 4 2v2                 # online test, server must be running
 node tools/perf.mjs dune medium --vsync=1   # frame times of a real 5v5 in Chrome, server must be running
@@ -61,7 +67,8 @@ shared/   simulation, used by both the browser and the server
   constants.js  weapons, tuning, bot levels      maps.js      the three maps, as data
   sim.js        rounds, combat, objectives       physics.js   boxes, breakable panels, raycasts
   movement.js   movement and lean                bot.js nav.js  bots and pathfinding
-  protocol.js   compact snapshot encoding        arena.js     arena spawns and weapon tables
+  protocol.js   compact snapshot encoding        arena.js     Showdown spawns and weapon tables
+  nade.js       grenade flight                   ranks.js     the eight arenas and their points
 server/index.js  static files, matchmaking, 60 Hz match rooms
 client/
   js/main.js    menus, settings, queue           js/game.js   prediction, interpolation, events

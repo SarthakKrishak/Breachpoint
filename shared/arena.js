@@ -1,7 +1,7 @@
 // Arena mode helpers: weapon tables placed at each spawn, and which weapon a player is looking at.
 import { ARENA_WEAPONS } from './constants.js';
 
-export const TABLE = { length: 3.8, depth: 0.9, height: 0.9 };
+export const TABLE = { length: 5, depth: 0.9, height: 0.9 };
 
 // Solid boxes for the tables (added to the world only in arena mode).
 export function tableBoxes(map) {

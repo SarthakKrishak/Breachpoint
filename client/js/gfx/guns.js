@@ -4,6 +4,7 @@ import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { gunMat, vmGunMat } from './core.js';
 import { OPTICS, opticFor } from '/shared/constants.js';
+import { EXTRA } from './arsenal.js';
 
 // finishes: colour, metalness, roughness, grain (0 fine, 1 stippled, 2 brushed, 3 self-lit)
 const F = (c, m, r, k = 0) => ({ c, m, r, k });
@@ -219,7 +220,8 @@ function buildGunInner(id, opticId) {
     return { axisY: frontY + post - 0.0012, eyeZ: rearZ, eyeR: 0.015, magnified: false };
   };
 
-  if (id === 'rifle' || id === 'dmr') {
+  if (EXTRA[id]) sight = EXTRA[id](g, U, { B, C, P, rr, rail, slots, pin, seam, vseam, disc, triggerGroup, grip, stanag, muzzleBrake, mountOptic, opticGroup, iron, MAT, low: LOW });
+  else if (id === 'rifle' || id === 'dmr') {
     const dmr = id === 'dmr';
     const furn = dmr ? MAT.tan : MAT.polymer;
     const hgEnd = dmr ? -0.56 : -0.46;
@@ -376,10 +378,14 @@ function mergeGroup(g, mat) {
 export function mergeModel(root, mat = gunMat) { const gs = []; root.traverse((o) => { if (!o.isMesh) gs.push(o); }); gs.forEach((g) => mergeGroup(g, mat)); return root; }
 
 const cache = new Map();
+export const PARTS = ['mag', 'pump', 'bolt', 'slide', 'cyl', 'pin', 'lever', 'led'];
 // low: cheap version for other players and tables; otherwise the first-person version
 export function gunMesh(id, opticId, low = false) {
   const optic = low ? null : opticId, key = id + '|' + (optic || '') + '|' + low;
   if (!cache.has(key)) { const m = mergeModel(buildGun(id, optic, { low }), low ? gunMat : vmGunMat); cache.set(key, [m, m.userData]); m.userData = {}; }      // clone() would serialise userData
-  const [src, info] = cache.get(key), g = src.clone(), U = { ...info }; for (const k of ['mag', 'pump', 'bolt', 'slide']) if (U[k]) U[k] = g.getObjectByName(k); g.userData = U; return g;
+  const [src, info] = cache.get(key), g = src.clone(), U = { ...info }; for (const k of PARTS) if (U[k]) U[k] = g.getObjectByName(k); g.userData = U; return g;
 }
+// full detail, but lit as part of the world: thrown grenades and the planted device
+const world = new Map();
+export function worldMesh(id) { if (!world.has(id)) { const m = mergeModel(buildGun(id, null), gunMat); m.userData = {}; world.set(id, m); } const g = world.get(id).clone(); g.traverse((o) => { if (o.isMesh) o.layers.enable(4); }); return g; }
 export { B as addBox, C as addCyl, P as addProfile };

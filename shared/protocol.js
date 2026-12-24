@@ -1,5 +1,5 @@
 // Compact wire format for snapshots: player objects become positional arrays (≈45% smaller JSON).
-const PF = ['id', 'x', 'y', 'z', 'yaw', 'pitch', 'c', 'pn', 'l', 'hp', 'al', 't', 'sl', 'w', 'p0', 'm', 'r', 'rl', 'ads', 'sp', 'cr', 'act', 'ap', 'rf', 'br', 'pr', 'fg', 'fl'];
+const PF = ['id', 'x', 'y', 'z', 'yaw', 'pitch', 'c', 'pn', 'l', 'hp', 'al', 't', 'sl', 'w', 'p0', 'm', 'r', 'rl', 'ads', 'sp', 'cr', 'act', 'ap', 'rf', 'br', 'pr', 'fg', 'fl', 'p1', 'ck'];
 
 export function encodeSnap(s) {
   return {

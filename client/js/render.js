@@ -10,8 +10,10 @@ import { Pipeline } from './gfx/pipeline.js';
 import { Viewmodel } from './gfx/viewmodel.js';
 import { Operator, loadSoldier } from './gfx/soldier.js';
 import { loadHands } from './gfx/hands.js';
-import { WEAPONS, opticFor } from '/shared/constants.js';
-import { MAT, addBox, addCyl, mergeModel } from './gfx/guns.js';
+import { WEAPONS, ITEMS, opticFor } from '/shared/constants.js';
+import { MAT, addBox, addCyl, mergeModel, gunMesh, worldMesh } from './gfx/guns.js';
+import { ARC } from './arc.js';
+import { Display, mmss } from './gfx/display.js';
 
 const QUALITY = {
   low: { px: 0.8, min: 0.45, aa: 0, tex: 256, aniso: 2, shadow: 2048, dyn: 512, bloom: false, macro: false, fx: 0.6, scope: 448, sharp: 0.45 },
@@ -63,9 +65,9 @@ export class Renderer {
   dropPlayer(p) { this.scene.remove(p.op.root); if (!this.pool.includes(p.op)) this.pool.push(p.op); if (p.tag) { this.scene.remove(p.tag); p.tag.material.map.dispose(); p.tag.material.dispose(); } }
   // compile everything and touch every texture before the loading screen goes away
   async warm() {
-    const ids = Object.keys(WEAPONS), list = []; for (const t of [0, 1]) for (let i = 0; i < 5; i++) { const o = this.pool[i + t * 5] ||= new Operator(); o.setTint(t); o.root.visible = true; o.lx = null; o.update({ x: i, y: 0, z: t * 2, yaw: 0, w: ids[(i + t * 5) % 7], al: 1 }, 0.016); this.scene.add(o.root); list.push(o); } for (const id of ids) this.vm.set(id, 0, opticFor(id, this.settings.optics).id); this.vm.set('rifle', 0, 'x20'); this.vm.set('dmr', 1, 'x30'); this.vm.root.visible = true; this.vm.win.visible = this.vm.lens.visible = true; this.fx.sparks(0, 1, 0, 1, 1); this.fx.chunk(0, 1, 0, 0, 0, 0, 0.1, 0.1, 0.1, 1, 1, 1); this.fx.tracer(_v.set(0, 1, 0), [0, 0, 1], 5, 500); this.fx.decal(0, -5, 0, 0, 1, 0, 0, 0.1); this.fx.update(0.001);
+    const ids = [...Object.keys(WEAPONS), ...Object.keys(ITEMS)], list = []; for (const t of [0, 1]) for (let i = 0; i < 5; i++) { const o = this.pool[i + t * 5] ||= new Operator(); o.setTint(t); o.root.visible = true; o.lx = null; o.update({ x: i, y: 0, z: t * 2, yaw: 0, w: ids[(i + t * 5) % ids.length], al: 1 }, 0.016); this.scene.add(o.root); list.push(o); } for (const id of ids) this.vm.set(id, 0, opticFor(id, this.settings.optics).id); this.vm.set('rifle', 0, 'x20'); this.vm.set('dmr', 1, 'x30'); this.vm.root.visible = true; this.setDevice({ s: 'planted', x: 0, y: 0, z: 0, left: 40 }); this.syncNades([[-1, 0, 0, 1, 0], [-2, 1, 0, 1, 0]]); this.setArc(new Float32Array(30), 10); this.vm.win.visible = this.vm.lens.visible = true; this.fx.sparks(0, 1, 0, 1, 1); this.fx.chunk(0, 1, 0, 0, 0, 0, 0.1, 0.1, 0.1, 1, 1, 1); this.fx.tracer(_v.set(0, 1, 0), [0, 0, 1], 5, 500); this.fx.decal(0, -5, 0, 0, 1, 0, 0, 0.1); this.fx.update(0.001);
     this.scene.updateMatrixWorld(true); const all = []; this.scene.traverse((o) => { if (o.frustumCulled) { all.push(o); o.frustumCulled = false; } });
-    try { await this.gl.compileAsync(this.scene, this.camera); } catch { /* drawn anyway */ } this.shDirty = this.dynClear = true; this.shadows(true); this.scope(0.2); this.frame(); for (const o of all) o.frustumCulled = true; this.scope(0.2); this.vm.root.visible = false; for (const o of list) this.scene.remove(o.root); this.fx.clear(); this.vm.key = ''; this.pipe.skip = 6; this.pipe.scale = this.pipe.full ? this.pipe.scale : 0.8; await frame();
+    try { await this.gl.compileAsync(this.scene, this.camera); } catch { /* drawn anyway */ } this.shDirty = this.dynClear = true; this.shadows(true); this.scope(0.2); this.frame(); for (const o of all) o.frustumCulled = true; this.scope(0.2); this.vm.root.visible = false; for (const o of list) this.scene.remove(o.root); this.setDevice(null); this.syncNades([]); this.setArc(null); this.fx.clear(); this.vm.key = ''; this.pipe.skip = 6; this.pipe.scale = this.pipe.full ? this.pipe.scale : 0.8; await frame();
   }
   fitSun() {
     const [x0, z0, x1, z1] = this.map.bounds, d = G.uSunDir.value, c = this.sunCam; this.hasSun = this.look.sunMul > 0; G.uShadowPx.value = this.hasSun ? 1 / this.Q.shadow : 0; if (!this.hasSun) return;
@@ -136,17 +138,33 @@ export class Renderer {
   // ───────── gadgets
   addCharge(c) { if (this.charges.has(c.id)) return; const g = new THREE.Group(); addBox(g, 0.36, 0.24, 0.05, 0, 0, 0, MAT.od, 0.012); addBox(g, 0.3, 0.035, 0.058, 0, -0.04, 0, MAT.rubber, 0.004); addCyl(g, 0.012, 0.1, 0.05, 0.05, 0.03, MAT.steel, 10); addBox(g, 0.09, 0.05, 0.03, 0.1, 0.06, 0.035, MAT.polymer, 0.006); mergeModel(g, gunMat); const l = new THREE.Group(); addBox(l, 0.02, 0.02, 0.01, 0.1, 0.065, 0.054, MAT.red, 0); mergeModel(l, gunMat); g.add(l); g.userData.led = l; g.position.set(c.x, c.y, c.z); g.lookAt(c.x + c.nx, c.y, c.z + c.nz); this.scene.add(g); this.charges.set(c.id, g); }
   removeCharge(id) { const g = this.charges.get(id); if (g) { this.scene.remove(g); g.traverse((o) => o.geometry?.dispose()); this.charges.delete(id); } }
+  // the device on the ground: lies on its back with the top away from whoever set it down, the display counting
   setDevice(d) {
     if (!d || d.s === 'exploded') { if (this.dev) this.dev.visible = false; return; }
-    if (!this.dev) { const g = new THREE.Group(), v = (r, h, y, m, r2 = r) => { const c = addCyl(g, r, h, 0, y, 0, m, 24, r2); c.rotation.x = 0; }; v(0.2, 0.34, 0.24, MAT.gunmetal, 0.19); v(0.23, 0.05, 0.08, MAT.steel); v(0.208, 0.05, 0.36, { c: 0xd8731a, m: 0, r: 0.6, k: 0 }); v(0.12, 0.05, 0.43, MAT.polymer); for (let i = 0; i < 3; i++) { const a = i * 2.094, b = addBox(g, 0.05, 0.05, 0.3, Math.sin(a) * 0.22, 0.04, Math.cos(a) * 0.22, MAT.steel, 0.006); b.rotation.y = a; } addBox(g, 0.16, 0.1, 0.05, 0, 0.24, 0.19, MAT.polymer, 0.008); mergeModel(g, gunMat); const l = [MAT.red, { c: 0x20ff50, m: 0, r: 0.5, k: 3 }].map((m) => { const q = new THREE.Group(); addBox(q, 0.05, 0.03, 0.05, 0, 0.465, 0, m, 0.004); addBox(q, 0.12, 0.05, 0.004, 0, 0.25, 0.217, m, 0); mergeModel(q, gunMat); g.add(q); return q; }); g.userData.l = l; g.traverse((o) => { if (o.isMesh) o.layers.enable(4); }); this.dev = g; this.scene.add(g); }
-    this.dev.visible = true; this.dev.position.set(d.x, d.y, d.z); const on = d.s === 'planted' && Math.sin(performance.now() / 1000 * Math.PI * (d.left < 10 ? 8 : 2.5)) > 0; this.dev.userData.l[0].visible = on; this.dev.userData.l[1].visible = d.s === 'defused'; this.dev.updateMatrixWorld(true);
+    if (!this.dev) {
+      const g = this.dev = new THREE.Group(), b = worldMesh('device'); b.rotation.x = -Math.PI / 2; b.position.y = 0.033; g.scale.setScalar(1.3); g.add(b); const [x, y, z, w, h] = gunMesh('device', null).userData.screen; this.disp = new Display(); const f = new THREE.Mesh(new THREE.PlaneGeometry(w, h), new THREE.MeshBasicMaterial({ map: this.disp.tex, toneMapped: false })); f.position.set(x, y, z + 0.0004); b.add(f);
+      const l = [MAT.red, { c: 0x20ff50, m: 0, r: 0.5, k: 3 }].map((m) => { const q = new THREE.Group(); addBox(q, 0.0075, 0.0075, 0.007, 0.0425, 0.0565, 0.025, m, 0); mergeModel(q, gunMat); b.add(q); return q; }); b.getObjectByName('led').visible = false; g.userData.l = l; g.traverse((o) => { if (o.isMesh) { o.layers.enable(4); o.frustumCulled = false; } }); this.scene.add(g);
+    }
+    const t = performance.now() / 1000, on = d.s === 'planted' && Math.sin(t * Math.PI * (d.left < 10 ? 8 : 2.5)) > 0; this.dev.visible = true; this.dev.position.set(d.x, d.y, d.z); this.dev.rotation.y = d.yw || 0; this.dev.userData.l[0].visible = on; this.dev.userData.l[1].visible = d.s === 'defused'; this.disp.set(d.s === 'defused' ? 'SAFE' : mmss(d.left), d.s === 'defused' ? '#4dff7c' : '#ff5a36'); this.dev.updateMatrixWorld(true);
   }
   syncNades(list) {                                                     // [[id, type, x, y, z], …]
-    this.nseen ||= new Set(); this.nseen.clear(); for (const [id, type, x, y, z] of list) { this.nseen.add(id); let g = this.nades.get(id); if (!g) { g = new THREE.Group(); const b = addCyl(g, type ? 0.027 : 0.034, type ? 0.1 : 0.06, 0, 0, 0, type ? MAT.gunmetal : MAT.od, 14); void b; addCyl(g, 0.014, 0.03, 0, 0, type ? 0.06 : 0.042, MAT.steel, 8); mergeModel(g, gunMat); g.traverse((o) => { if (o.isMesh) o.layers.enable(4); }); this.scene.add(g); this.nades.set(id, g); g.position.set(x, y, z); } const m = _v.set(x, y, z).distanceTo(g.position); g.rotation.x += m * 9; g.rotation.y += m * 4; g.position.set(x, y, z); g.updateMatrixWorld(true); }
-    for (const [id, g] of this.nades) if (!this.nseen.has(id)) { this.scene.remove(g); g.traverse((o) => o.geometry?.dispose()); this.nades.delete(id); }
+    this.nseen ||= new Set(); this.nseen.clear(); for (const [id, type, x, y, z] of list) { this.nseen.add(id); let g = this.nades.get(id); if (!g) { g = worldMesh(type ? 'flash' : 'frag'); for (const k of ['pin', 'lever']) g.getObjectByName(k).visible = false; this.scene.add(g); this.nades.set(id, g); g.position.set(x, y, z); } const m = _v.set(x, y, z).distanceTo(g.position); g.rotation.x += m * 9; g.rotation.y += m * 4; g.position.set(x, y, z); g.updateMatrixWorld(true); }
+    for (const [id, g] of this.nades) if (!this.nseen.has(id)) { this.scene.remove(g); this.nades.delete(id); }
+  }
+  // Where a held grenade would fly: a line that fades in from the hand, and a ring where it ends up. pts: flat [x, y, z, …]; null hides it.
+  setArc(pts, n = 0, warn = 0) {
+    if (!pts) { if (this.arc) this.arc.visible = false; return; }
+    if (!this.arc) {
+      // a ribbon that always faces the camera, two vertices per point
+      const g = this.arc = new THREE.Group(), q = new THREE.BufferGeometry(), c = new Float32Array(ARC * 8), ix = []; q.setAttribute('position', new THREE.BufferAttribute(new Float32Array(ARC * 6), 3)); for (let i = 0; i < ARC * 2; i++) { c[i * 4] = c[i * 4 + 1] = c[i * 4 + 2] = 1; c[i * 4 + 3] = Math.min(1, (i >> 1) / 7) * 0.85; } q.setAttribute('color', new THREE.BufferAttribute(c, 4)); for (let i = 0; i < ARC - 1; i++) ix.push(i * 2, i * 2 + 1, i * 2 + 2, i * 2 + 2, i * 2 + 1, i * 2 + 3); q.setIndex(ix);
+      const line = new THREE.Mesh(q, new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, depthWrite: false, toneMapped: false, side: THREE.DoubleSide })), ring = new THREE.Mesh(new THREE.RingGeometry(0.2, 0.28, 40), new THREE.MeshBasicMaterial({ transparent: true, opacity: 0.9, depthWrite: false, toneMapped: false, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 })); ring.rotation.x = -Math.PI / 2; for (const o of [line, ring]) { o.frustumCulled = false; o.renderOrder = 20; g.add(o); } this.scene.add(g);
+    }
+    const [line, ring] = this.arc.children, p = line.geometry.attributes.position, P = p.array, C = this.camera.position; let lx = 1, ly = 0, lz = 0;
+    for (let i = 0; i < n; i++) { const a = i * 3, b = Math.min(n - 1, i + 1) * 3, d = Math.max(0, i - 1) * 3, tx = pts[b] - pts[d], ty = pts[b + 1] - pts[d + 1], tz = pts[b + 2] - pts[d + 2], vx = pts[a] - C.x, vy = pts[a + 1] - C.y, vz = pts[a + 2] - C.z; let sx = ty * vz - tz * vy, sy = tz * vx - tx * vz, sz = tx * vy - ty * vx; const l = Math.hypot(sx, sy, sz); if (l > 1e-5) { lx = sx / l; ly = sy / l; lz = sz / l; } const h = 0.0036 * Math.max(1, Math.hypot(vx, vy, vz)), k = i * 6; P[k] = pts[a] + lx * h; P[k + 1] = pts[a + 1] + ly * h; P[k + 2] = pts[a + 2] + lz * h; P[k + 3] = pts[a] - lx * h; P[k + 4] = pts[a + 1] - ly * h; P[k + 5] = pts[a + 2] - lz * h; }
+    p.needsUpdate = true; line.geometry.setDrawRange(0, Math.max(0, n - 1) * 6); const e = (n - 1) * 3; ring.position.set(pts[e], pts[e + 1] - 0.04, pts[e + 2]); ring.scale.setScalar(Math.max(1, Math.hypot(pts[e] - C.x, pts[e + 2] - C.z) / 9)); for (const o of [line, ring]) o.material.color.setRGB(1, 1 - 0.75 * warn, 1 - 0.85 * warn); this.arc.visible = true; this.arc.updateMatrixWorld(true);
   }
   highlightSlot(s) { for (const t of this.labels || []) { const on = !!s && t.slot.side === s.side && t.slot.weapon === s.weapon, h = on ? 0.13 : 0.075; t.l.material.opacity = on ? 1 : 0.5; t.l.scale.set(h * 5.33, h, 1); t.l.updateMatrixWorld(); } }
-  clearRoundFx() { this.fx.clear(); for (const id of [...this.charges.keys()]) this.removeCharge(id); this.syncNades([]); this.setDevice(null); this.dynClear = true; }
+  clearRoundFx() { this.fx.clear(); for (const id of [...this.charges.keys()]) this.removeCharge(id); this.syncNades([]); this.setDevice(null); this.setArc(null); this.dynClear = true; }
 
   // ───────── frame. view: { x, y, z, yaw, pitch, roll }
   setView(x, y, z, yaw, pitch, roll = 0) { this.camera.position.set(x, y, z); this.camera.rotation.set(pitch, yaw, roll); }

@@ -1,7 +1,7 @@
 // Keyboard, mouse and pointer lock. The game asks for actions ("reload"), never for keys, so every key, mouse button and
 // the wheel can be rebound.
 export const BINDS = {
-  fire: ['Fire', 'Mouse0'], aim: ['Aim down sight', 'Mouse2'], swap: ['Switch weapon', 'WheelDown'],
+  fire: ['Fire', 'Mouse0'], aim: ['Aim down sight', 'Mouse2'], swap: ['Next weapon', 'WheelDown'], prev: ['Previous weapon', 'WheelUp'],
   forward: ['Move forward', 'KeyW'], back: ['Move back', 'KeyS'], left: ['Move left', 'KeyA'], right: ['Move right', 'KeyD'],
   jump: ['Jump / vault', 'Space'], crouch: ['Crouch', 'KeyC'], prone: ['Prone', 'KeyZ'], walk: ['Walk quietly', 'ShiftLeft'],
   leanL: ['Lean left', 'KeyQ'], leanR: ['Lean right', 'KeyE'], reload: ['Reload', 'KeyR'], use: ['Use (plant, defuse, reinforce, take)', 'KeyF'],
@@ -11,7 +11,7 @@ export const BINDS = {
 export const keyName = (c) => ({ Space: 'Space', ShiftLeft: 'L-Shift', ShiftRight: 'R-Shift', ControlLeft: 'L-Ctrl', ControlRight: 'R-Ctrl', AltLeft: 'L-Alt', Tab: 'Tab', CapsLock: 'Caps', Backquote: '`', Enter: 'Enter', ArrowUp: 'Up', ArrowDown: 'Down', ArrowLeft: 'Left', ArrowRight: 'Right', Mouse0: 'Left mouse', Mouse2: 'Right mouse', Mouse1: 'Middle mouse', Mouse3: 'Mouse 4', Mouse4: 'Mouse 5', WheelUp: 'Wheel up', WheelDown: 'Wheel down' }[c] || c.replace(/^Key|^Digit/, '').replace(/^Numpad/, 'Num '));
 export const BIND_GROUPS = [
   ['Movement', ['forward', 'back', 'left', 'right', 'jump', 'crouch', 'prone', 'walk', 'leanL', 'leanR']],
-  ['Combat', ['fire', 'aim', 'reload', 'mode', 'melee', 'primary', 'secondary', 'swap']],
+  ['Combat', ['fire', 'aim', 'reload', 'mode', 'melee', 'primary', 'secondary', 'swap', 'prev']],
   ['Equipment and match', ['use', 'gadget', 'frag', 'flash', 'loadout', 'score']],
 ];
 

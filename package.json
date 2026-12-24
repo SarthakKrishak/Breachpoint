@@ -1,12 +1,12 @@
 {
   "name": "breachpoint",
-  "version": "1.3.0",
+  "version": "1.4.0",
   "description": "Browser tactical FPS — CS x R6 inspired",
   "type": "module",
   "main": "server/index.js",
   "scripts": {
     "start": "node server/index.js",
-    "test": "node tools/simtest.js && node tools/simtest.js normal arena && node tools/preptest.js && node tools/fuzztest.js",
+    "test": "node tools/simtest.js && node tools/simtest.js normal arena && node tools/preptest.js && node tools/rulestest.js && node tools/fuzztest.js",
     "test:sim": "node tools/simtest.js",
     "perf": "node tools/perf.mjs nightfall medium --vsync=1",
     "bake": "node tools/bake.mjs --fine"

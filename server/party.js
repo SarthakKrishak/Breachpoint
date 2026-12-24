@@ -1,15 +1,16 @@
 // Private rooms: a code to share, two teams, settings the host controls. The match itself is the one matchmaking uses.
 import { randomInt } from 'node:crypto';
 import { MAP_LIST } from '../shared/maps.js';
+import { BOT_NAMES } from '../shared/constants.js';
 
 const LETTERS = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';      // nothing that can be misread
 const GRACE = 20000;                                    // a refresh or a short drop keeps your place this long
 const MAX_ROOMS = 500;
 const ALLOWED = {
   gameMode: ['normal', 'arena'], size: [1, 2, 3, 4, 5], mapId: ['any', ...MAP_LIST], roundTime: [90, 120, 180],
-  roundsToWin: [2, 3, 5, 7], botLevel: ['easy', 'normal', 'hard', 'elite'], fill: [true, false],
+  roundsToWin: [2, 3, 5, 7], botLevel: ['easy', 'normal', 'hard', 'elite'],
 };
-const DEFAULTS = { gameMode: 'normal', size: 2, mapId: 'any', roundTime: 120, roundsToWin: 3, botLevel: 'normal', fill: true };
+const DEFAULTS = { gameMode: 'normal', size: 2, mapId: 'any', roundTime: 120, roundsToWin: 3, botLevel: 'normal' };
 const pick = (from, base) => {
   const o = { ...base };
   for (const k of Object.keys(ALLOWED)) if (from && ALLOWED[k].includes(from[k])) o[k] = from[k];
@@ -18,8 +19,8 @@ const pick = (from, base) => {
 
 export class Parties {
   // match = { start(party, members), join(party, member) → error text or null, close(room) }
-  constructor({ send, match, links, cleanName }) {
-    Object.assign(this, { send, match, links, cleanName });
+  constructor({ send, match, links, cleanName, arena }) {
+    Object.assign(this, { send, match, links, cleanName, arena });
     this.all = new Map();
     this.nextMember = 1;
     setInterval(() => this.sweep(), 1000).unref();
@@ -37,11 +38,13 @@ export class Parties {
       case 'team': {
         const t = msg.team === 1 ? 1 : 0;
         if (m.team === t || p.room) break;
-        if (this.count(p, t) >= p.opts.size) this.note(client, 'That team is full.');
+        if (this.count(p, t) >= p.opts.size && !this.yield(p, t)) this.note(client, 'That team is full.');
         else { m.team = t; this.tell(p); }
         break;
       }
-      case 'swap': if (host && !p.room) { for (const q of p.members) q.team = 1 - q.team; this.tell(p); } break;
+      case 'swap': if (host && !p.room) { for (const q of [...p.members, ...p.cpus]) q.team = 1 - q.team; this.tell(p); } break;
+      case 'cpu': if (host && !p.room) { const t = msg.team === 1 ? 1 : msg.team === 0 ? 0 : -1; if (t < 0) { while (this.addCpu(p, 0)); while (this.addCpu(p, 1)); } else this.addCpu(p, t); this.tell(p); } break;
+      case 'nocpu': if (host && !p.room) { p.cpus = msg.id === undefined ? [] : p.cpus.filter((c) => c.id !== msg.id); this.tell(p); } break;
       case 'set': if (host && !p.room) this.configure(p, client, msg.opts); break;
       case 'kick': {
         const q = host && p.members.find((x) => x.id === msg.id && x !== m);
@@ -64,7 +67,7 @@ export class Parties {
     if (client.member) this.remove(client.member);
     let code;
     do code = Array.from({ length: 5 }, () => LETTERS[randomInt(LETTERS.length)]).join(''); while (this.all.has(code));
-    const p = { code, members: [], host: null, opts: pick(msg.opts, DEFAULTS), room: null, seenAt: Date.now() };
+    const p = { code, members: [], cpus: [], host: null, opts: pick(msg.opts, DEFAULTS), room: null, seenAt: Date.now() };
     this.all.set(code, p);
     this.add(p, client, msg);
     console.log(`[party ${code}] created`);
@@ -92,7 +95,9 @@ export class Parties {
   }
 
   add(p, client, msg) {
-    const team = this.count(p, 0) <= this.count(p, 1) ? 0 : 1;
+    const people = (t) => p.members.filter((m) => m.team === t).length;
+    const team = people(0) <= people(1) ? 0 : 1;
+    if (this.count(p, team) >= p.opts.size) this.yield(p, team);
     const m = { id: 'm' + this.nextMember++, key: String(msg.key || '').slice(0, 40), name: this.cleanName(msg.name), team, party: p, client, pid: null, goneAt: 0 };
     client.member = m;
     p.members.push(m);
@@ -100,20 +105,32 @@ export class Parties {
     this.tell(p);
   }
 
-  count(p, team) { return p.members.filter((m) => m.team === team).length; }
+  // seats taken in a team, CPUs included
+  count(p, team) { return p.members.filter((m) => m.team === team).length + p.cpus.filter((c) => c.team === team).length; }
+  addCpu(p, team) {
+    if (this.count(p, team) >= p.opts.size) return false;
+    const free = BOT_NAMES.filter((n) => !p.cpus.some((c) => c.name === n));
+    p.cpus.push({ id: 'c' + this.nextMember++, team, name: free[randomInt(free.length)] });
+    return true;
+  }
+  // a CPU makes room for a person
+  yield(p, team) { const i = p.cpus.findLastIndex((c) => c.team === team); if (i < 0) return false; p.cpus.splice(i, 1); return true; }
 
   configure(p, client, from) {
     const o = pick(from, p.opts);
     if (p.members.length > o.size * 2) return this.note(client, `${p.members.length} players do not fit in ${o.size}v${o.size}.`);
     p.opts = o;
+    for (let t = 0; t < 2; t++) while (this.count(p, t) > o.size && this.yield(p, t));
     for (let t = 0; t < 2; t++) for (const m of [...p.members].reverse()) if (m.team === t && this.count(p, t) > o.size) m.team = 1 - t;
+    for (let t = 0; t < 2; t++) while (this.count(p, t) > o.size && this.yield(p, t));
     this.tell(p);
   }
 
   start(p, client) {
     if (p.room) { if (p.room.clients.size) return; this.match.close(p.room); }
     const here = p.members.filter((m) => m.client);
-    if (!p.opts.fill && (!here.some((m) => m.team === 0) || !here.some((m) => m.team === 1))) return this.note(client, 'Both teams need a player. Invite someone, or let bots fill the empty places.');
+    const someone = (t) => here.some((m) => m.team === t) || p.cpus.some((c) => c.team === t);
+    if (!someone(0) || !someone(1)) return this.note(client, 'Both teams need somebody. Invite a friend or add a CPU.');
     this.match.start(p, here);
     this.tell(p);
   }
@@ -167,7 +184,7 @@ export class Parties {
   note(client, text) { this.send(client.ws, { t: 'partyNote', text }); }
   tell(p) {
     if (!this.all.has(p.code)) return;
-    const members = p.members.map((m) => ({ id: m.id, name: m.name, team: m.team, on: !!m.client, playing: !!m.client?.room, ping: m.client ? Math.round(m.client.rtt || 0) : 0 }));
-    for (const m of p.members) if (m.client) this.send(m.client.ws, { t: 'party', code: p.code, you: m.id, host: p.host.id, opts: p.opts, members, running: !!p.room, links: this.links(m.client) });
+    const members = p.members.map((m) => ({ id: m.id, name: m.name, team: m.team, on: !!m.client, playing: !!m.client?.room, ping: m.client ? Math.round(m.client.rtt || 0) : 0, ar: m.client ? m.ar = this.arena(m.client) : m.ar || 0 }));
+    for (const m of p.members) if (m.client) this.send(m.client.ws, { t: 'party', code: p.code, you: m.id, host: p.host.id, opts: p.opts, members, cpus: p.cpus, running: !!p.room, links: this.links(m.client) });
   }
 }

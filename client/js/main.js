@@ -1,7 +1,9 @@
 // App shell: menus, settings, matchmaking, and getting in and out of matches.
 import { MAPS, MAP_LIST } from '/shared/maps.js';
 import { buildWorld } from '/shared/sim.js';
-import { WEAPONS, ARENA_WEAPONS, opticFor } from '/shared/constants.js';
+import { WEAPONS, ITEMS, MODES, SIDES, SIDEARMS, opticFor } from '/shared/constants.js';
+import { ARENAS } from '/shared/ranks.js';
+import { badge, arenaName, standing } from './badge.js';
 import { Renderer } from './render.js';
 import { Audio } from './audio.js';
 import { Input, BINDS, BIND_GROUPS, keyName } from './input.js';
@@ -15,11 +17,11 @@ const store = (k, d) => { try { return { ...d, ...JSON.parse(localStorage.getIte
 
 // ───────── state
 const DEFAULTS = { name: 'Operator' + Math.floor(100 + Math.random() * 900), sens: 1, adsSens: 1, hfov: 100, brightness: 1, volume: 0.7, voice: 0.8, music: 0.6, quality: 'medium', targetFps: 60, dynRes: true, crosshair: '#7dff8a', invert: false, adsToggle: false, crouchToggle: false, radarTurn: true, leanHold: false, hrtf: true, fullscreen: true, showFps: false, optics: {}, binds: {} };
-const settings = store('bp_settings', DEFAULTS), save = () => put('bp_settings', settings), stats = store('bp_stats', { matches: 0, wins: 0, k: 0, d: 0 });
-const opts = store('bp_lobby', { kind: 'bots', gameMode: 'normal', size: 5, botLevel: 'normal', roundTime: 120, roundsToWin: 3, side: 'atk', mapId: 'nightfall', online: 'any' }); if (!MAPS[opts.mapId]) opts.mapId = 'nightfall';
-const TIPS = ['Reload with a round left in the chamber: it is faster and you keep one extra bullet.', 'A flashbang does far less if you look away before it goes off.', 'Bullets keep going through drywall. Listen for footsteps and shoot through the wall.', 'Lean before you peek. You show less of yourself and keep both hands on the gun.', 'Reinforced walls stop everything, breach charges included. Plan around them.', 'Crouched and walking players make almost no noise.', 'Frag grenades bounce. Bank them off a door frame.', 'Stop before you shoot. Tapping the opposite direction stops you at once.', 'Every automatic gun has its own spray pattern. Learn it, and pull the mouse the other way.', 'Every key and mouse button can be changed under Controls.'];
+const settings = store('bp_settings', DEFAULTS), save = () => put('bp_settings', settings), stats = store('bp_stats', { matches: 0, wins: 0, k: 0, d: 0 }), rank = store('bp_rank', { token: '', pts: 0, n: 0, w: 0 });
+const opts = store('bp_lobby', { kind: 'bots', gameMode: 'normal', size: 5, botLevel: 'normal', roundTime: 120, roundsToWin: 3, side: 'atk', mapId: 'nightfall', online: 'any', drill: 'move', targets: 3 }); if (!MAPS[opts.mapId]) opts.mapId = 'nightfall';
+const TIPS = ['Reload with a round left in the chamber: it is faster and you keep one extra bullet.', 'A flashbang does far less if you look away before it goes off.', 'Bullets keep going through drywall. Listen for footsteps and shoot through the wall.', 'Lean before you peek. You show less of yourself and keep both hands on the gun.', 'Reinforced walls stop everything, breach charges included. Plan around them.', 'Crouched and walking players make almost no noise.', 'Frag grenades bounce. Bank them off a door frame.', 'Hold a frag for a second or two before you throw it, and nobody has time to run.', 'Stop before you shoot. Tapping the opposite direction stops you at once.', 'Every automatic gun has its own spray pattern. Learn it, and pull the mouse the other way.', 'Every key and mouse button can be changed under Controls.'];
 
-for (const id of [opts.mapId, 'op_atk', ...MAP_LIST.map((m) => m + '_s'), ...ARENA_WEAPONS, 'pistol', 'face_atk', 'face_def']) { const i = new Image(); i.fetchPriority = 'high'; i.src = `/assets/ui/${id}.webp`; (window.__pics ||= []).push(i); }      // before the game files queue up
+for (const id of [opts.mapId, 'op_atk', ...MAP_LIST.map((m) => m + '_s'), ...Object.keys(WEAPONS), ...Object.keys(ITEMS), 'face_atk', 'face_def']) { const i = new Image(); i.fetchPriority = 'high'; i.src = `/assets/ui/${id}.webp`; (window.__pics ||= []).push(i); }      // before the game files queue up
 let renderer, audio, input, game = null, relaunch = null, prep = null;
 const canvas = $('view');
 try { renderer = new Renderer(canvas, settings); } catch (e) { console.error(e); notice('This browser could not start WebGL 2. Turn on hardware acceleration, or try a current version of Chrome, Edge or Firefox.', 0); throw e; }
@@ -29,7 +31,7 @@ function notice(t, s = 6) { const n = $('notice'); n.textContent = t; n.classLis
 // The next match is built while the menu is open, so Deploy starts almost at once.
 function prepare(delay = 500) {
   clearTimeout(prepare.t); prepare.t = setTimeout(() => {
-    if (game) return; const R = room.p?.opts, id = R ? (R.mapId === 'any' ? null : R.mapId) : opts.kind === 'online' && opts.online === 'any' ? null : opts.kind === 'online' ? opts.online : opts.mapId, mode = (R || opts).gameMode; if (!id) { if (prep) return; } const map = MAPS[id || opts.mapId]; if (prep && prep.id === map.id && prep.mode === mode) return;
+    if (game) return; const R = room.p?.opts, id = R ? (R.mapId === 'any' ? null : R.mapId) : opts.kind === 'online' && opts.online === 'any' ? null : opts.kind === 'online' ? opts.online : opts.mapId, mode = !R && opts.kind === 'training' ? 'training' : (R || opts).gameMode; if (!id) { if (prep) return; } const map = MAPS[id || opts.mapId]; if (prep && prep.id === map.id && prep.mode === mode) return;
     const p = prep = { id: map.id, mode, world: buildWorld(map, mode), done: false }; p.promise = renderer.loadMap(map, p.world, mode, (v) => { p.v = v; p.on?.(v); }).then((ok) => { p.done = ok; return ok; }).catch((e) => { console.error(e); if (prep === p) prep = null; return false; });
   }, delay);
 }
@@ -40,7 +42,7 @@ function show(id) {
   if (id === 'play' && room.p) id = 'room';
   if (id === 'controls') { tab = 'controls'; id = 'settings'; } else if (id === 'settings' && current !== 'settings') tab = 'video';
   current = id; input.capture = null; for (const s of $$('.screen')) s.classList.toggle('active', s.id === 'screen-' + id); document.body.classList.toggle('menu', !game); $('backdrop').classList.toggle('soft', id !== 'home'); markNav();
-  if (id === 'home') home(); else if (id === 'play') lobby(); else if (id === 'room') { room.draw(); roomBg(); } else if (id === 'armoury') armoury(); else if (id === 'guide') guide(); else if (id === 'settings') buildSettings();
+  if (id === 'home') home(); else if (id === 'play') lobby(); else if (id === 'room') { room.draw(); roomBg(); } else if (id === 'armoury') armoury(); else if (id === 'arenas') arenas(); else if (id === 'guide') guide(); else if (id === 'settings') buildSettings();
 }
 const markNav = () => { const on = current === 'settings' && tab === 'controls' ? 'controls' : current === 'room' ? 'play' : current; for (const b of $$('#nav [data-go]')) b.classList.toggle('on', b.dataset.go === on); };
 document.addEventListener('click', (e) => {
@@ -51,20 +53,27 @@ document.addEventListener('pointerover', (e) => { const b = e.target.closest?.('
 
 // ───────── home
 const setBg = (id) => { const b = $('bg'), src = `/assets/ui/${id}.webp`; if (b.getAttribute('src') === src) return; b.classList.remove('on'); b.onload = () => b.classList.add('on'); b.src = src; };
-const shown = () => (opts.kind === 'online' && opts.online !== 'any' ? opts.online : opts.mapId), MODE = { normal: 'Normal', arena: 'Arena' };
+const shown = () => (opts.kind === 'online' && opts.online !== 'any' ? opts.online : opts.mapId), MODE = { normal: MODES.normal.name, arena: MODES.arena.name };
 function home() {
-  const m = MAPS[shown()], side = opts.side === 'def' ? 'def' : 'atk'; setBg(m.id); $('quick-img').src = `/assets/ui/${m.id}_s.webp`; $('quick-t').textContent = room.p ? `Room ${room.p.code}` : opts.kind === 'online' ? 'Matchmaking' : opts.kind === 'room' ? 'Play with friends' : m.name; $('quick-s').textContent = summary(); $('hero').src = `/assets/ui/op_${side}.webp`; $('hero-name').textContent = settings.name;
+  const m = MAPS[shown()], side = opts.side === 'def' ? 'def' : 'atk'; setBg(m.id); $('quick-img').src = `/assets/ui/${m.id}_s.webp`; $('quick-t').textContent = room.p ? `Room ${room.p.code}` : opts.kind === 'online' ? 'Ranked' : opts.kind === 'room' ? 'Play with friends' : opts.kind === 'training' ? 'Training' : m.name; $('quick-s').textContent = summary(); $('hero').src = `/assets/ui/op_${side}.webp`; $('hero-name').innerHTML = badge(standing(rank.pts).i); $('hero-name').append(settings.name); $('standing').innerHTML = rankCard(rank.pts);
   const cell = (k, v) => `<div><dt>${k}</dt><dd>${v}</dd></div>`; $('career').innerHTML = stats.matches ? `<h3>Your record</h3><dl>${cell('Matches', stats.matches)}${cell('Won', stats.wins)}${cell('Kills', stats.k)}${cell('K/D', (stats.k / Math.max(1, stats.d)).toFixed(2))}</dl>` : '<h3>Your record</h3><p>Play a match and your results appear here.</p>';
   if (!$('home-tip').textContent) $('home-tip').textContent = TIPS[Math.floor(Math.random() * TIPS.length)]; prepare(100);
 }
-const summary = () => room.p ? room.summary() : `${opts.size}v${opts.size} ${MODE[opts.gameMode]}, ${opts.kind === 'room' ? 'private room' : opts.kind === 'online' ? (opts.online === 'any' ? 'any map' : MAPS[opts.online].name) : `${opts.botLevel} bots`}`, go = () => (room.p ? show('room') : opts.kind === 'room' ? createRoom() : opts.kind === 'online' ? findMatch() : playBots());
+const DRILL = { still: 'standing targets', move: 'walking targets', fight: 'targets that shoot back' };
+// badge, name and the way to the next arena
+function rankCard(pts, extra = '') { const { i, a, next, f } = standing(pts); return `<div class="rank" style="--r:${a.color}">${badge(i, 'big')}<div><b>${a.name}</b>${extra || `<small>${next ? `${next.at - pts} points to ${next.name}` : 'The highest arena'}</small>`}<i class="rbar"><u style="width:${Math.round(f * 100)}%"></u></i></div><em>${pts}</em></div>`; }
+function arenas() {
+  const { i } = standing(rank.pts); $('ar-me').innerHTML = rankCard(rank.pts) + (rank.n ? `<p>${rank.n} ranked ${rank.n === 1 ? 'match' : 'matches'}, ${rank.w} won</p>` : '<p>You have not played a ranked match yet.</p>');
+  $('ar-list').innerHTML = ARENAS.map((a, k) => `<div class="${k === i ? 'on' : ''} ${k > i ? 'later' : ''}" style="--r:${a.color}">${badge(k, 'big')}<b>${a.name}</b><small>${k === i ? 'You are here' : a.at ? `${a.at} points` : 'Everybody starts here'}</small></div>`).join('');
+}
+const summary = () => room.p ? room.summary() : opts.kind === 'training' ? `${opts.targets} ${opts.targets === 1 ? DRILL[opts.drill].replace('targets', 'target').replace('shoot back', 'shoots back') : DRILL[opts.drill]}` : `${opts.size}v${opts.size} ${MODE[opts.gameMode]}, ${opts.kind === 'room' ? 'private room' : opts.kind === 'online' ? (opts.online === 'any' ? 'any map' : MAPS[opts.online].name) : `${opts.botLevel} bots`}`, go = () => (room.p ? show('room') : opts.kind === 'room' ? createRoom() : opts.kind === 'online' ? findMatch() : opts.kind === 'training' ? train() : playBots());
 $('quick').addEventListener('click', go); $('deploy').addEventListener('click', go);
 
 // ───────── play
 function lobby() {
   put('bp_lobby', opts); const online = opts.kind === 'online', friends = opts.kind === 'room', el = $$('.setup')[0], id = shown(), sel = online ? opts.online : opts.mapId;
-  for (const k of ['online', 'room', 'bots']) el.classList.toggle(k, opts.kind === k); el.classList.toggle('arena', opts.gameMode === 'arena'); for (const s of $$('[data-opt]')) for (const b of $$('button', s)) { const on = b.dataset.v === String(opts[s.dataset.opt]); b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); }
-  $('mode-note').textContent = opts.gameMode === 'arena' ? 'Take a weapon off the table. The last team standing wins the round.' : 'Attack or defend two sites. Plant the device or stop it, and open or reinforce walls.';
+  for (const k of ['online', 'room', 'bots', 'training']) el.classList.toggle(k, opts.kind === k); el.classList.toggle('arena', opts.gameMode === 'arena'); $('mode-nav').classList.toggle('hidden', opts.kind === 'training'); $('drill-level').classList.toggle('hidden', opts.drill !== 'fight'); for (const s of $$('[data-opt]')) for (const b of $$('button', s)) { const on = b.dataset.v === String(opts[s.dataset.opt]); b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); }
+  $('mode-note').textContent = opts.kind === 'training' ? 'Practice alone, without rounds or a time limit.' : opts.gameMode === 'arena' ? 'Take a weapon off the table. The last team standing wins the round.' : 'Two sites. The Cinderjacks plant the device, the Gatewards stop them. Walls can be opened and reinforced.';
   const card = (k, name, note, pic) => `<button data-map="${k}" class="${k === sel ? 'on' : ''}" aria-pressed="${k === sel}" style="background-image:url(/assets/ui/${pic}.webp)"><span class="badge"><svg><use href="#i-${k}"/></svg></span><b>${name}</b><small>${note}</small></button>`;
   const key = online + sel; if (lobby.key !== key) { lobby.key = key; $('maps').innerHTML = (online ? card('any', 'Any map', 'Joins the first match with room', opts.mapId + '_s') : '') + MAP_LIST.map((k) => card(k, MAPS[k].name, MAPS[k].desc.split('. ')[0].replace(/\.$/, ''), k)).join(''); }
   $('go-sum').textContent = `${summary()}${online ? '' : `, ${MAPS[id].name}`}`; $('deploy').textContent = online ? 'Find match' : friends ? 'Create room' : 'Go'; setBg(id); prepare(600);
@@ -76,11 +85,11 @@ $('lobby-name').addEventListener('input', (e) => { settings.name = e.target.valu
 // ───────── loadout
 let armW = 'rifle'; const bar = (l, v, t) => `<span class="stat"><em>${l}</em><i><u style="width:${Math.round(Math.max(0.05, Math.min(1, v)) * 100)}%"></u></i><b>${t}</b></span>`;
 function armoury() {
-  const w = WEAPONS[armW], o = opticFor(armW, settings.optics); $('arm-list').innerHTML = buyGrid(armW, { all: true, armoury: true }); $('arm-img').src = `/assets/ui/${armW}_${o.id}.webp`; $('arm-img').alt = `${w.name} with ${o.name.toLowerCase()}`; $('arm-name').textContent = w.name; $('arm-cls').textContent = `${w.cls[0]}${w.cls.slice(1).toLowerCase()}, ${w.cal}`;
-  $('arm-stats').innerHTML = bar('Damage', w.damage * Math.min(w.pellets, 6) / 110, w.pellets > 1 ? `${w.damage}×${w.pellets}` : w.damage) + bar('Fire rate', w.rpm / 900, w.rpm) + bar('Magazine', w.mag / 80, w.mag) + bar('Range', w.range / 120, w.range + ' m') + bar('Mobility', (w.speedMult - 0.7) / 0.42, Math.round(w.speedMult * 100) + '%') + bar('Aiming', 1 - (w.ads - 0.1) / 0.5, Math.round(w.ads * 1000) + ' ms') + bar('Reload', 1 - (w.shell ? 2 : w.reload) / 6, (w.shell || w.reload) + ' s');
-  $('arm-optics').innerHTML = opticButtons(armW, o.id); $('arm-note').textContent = armW === 'sniper' ? 'Only found on the Arena weapon table.' : armW === 'pistol' ? 'Everybody carries this sidearm.' : armW === settings.primary || (!settings.primary && armW === 'rifle') ? 'You start every match with this weapon.' : '';
+  const w = WEAPONS[armW], o = opticFor(armW, settings.optics); $('arm-list').innerHTML = buyGrid(armW, { all: true, picks: [settings.primary || 'rifle', settings.sidearm || 'pistol'] }); $('arm-img').src = `/assets/ui/${armW}_${o.id}.webp`; $('arm-img').alt = `${w.name} with ${o.name.toLowerCase()}`; $('arm-name').textContent = w.name; $('arm-cls').textContent = `${w.cls[0]}${w.cls.slice(1).toLowerCase()}, ${w.cal}`;
+  $('arm-stats').innerHTML = bar('Damage', w.damage * Math.min(w.pellets, 6) / 110, w.pellets > 1 ? `${w.damage}×${w.pellets}` : w.damage) + bar('Fire rate', w.rpm / 1000, w.rpm) + bar('Magazine', w.mag / 80, w.mag) + bar('Range', w.range / 120, w.range + ' m') + bar('Mobility', (w.speedMult - 0.7) / 0.42, Math.round(w.speedMult * 100) + '%') + bar('Aiming', 1 - (w.ads - 0.1) / 0.5, Math.round(w.ads * 1000) + ' ms') + bar('Reload', 1 - (w.shell ? 2 : w.reload) / 6, (w.shell || w.reload) + ' s');
+  $('arm-optics').innerHTML = opticButtons(armW, o.id); $('arm-note').textContent = armW === 'sniper' ? `Only found on the ${MODE.arena} weapon table and in training.` : armW === (settings.sidearm || 'pistol') ? 'This is your sidearm.' : armW === (settings.primary || 'rifle') ? 'You start every match with this weapon.' : '';
 }
-$('arm-list').addEventListener('click', (e) => { const w = e.target.closest('button')?.dataset.w; if (!w) return; armW = w; if (w !== 'sniper' && w !== 'pistol') { settings.primary = w; save(); } armoury(); }); $('arm-optics').addEventListener('click', (e) => { const b = e.target.closest('button'); if (b) { settings.optics = { ...settings.optics, [armW]: b.dataset.o }; save(); armoury(); } });
+$('arm-list').addEventListener('click', (e) => { const w = e.target.closest('button')?.dataset.w; if (!w) return; armW = w; if (SIDEARMS.includes(w)) { settings.sidearm = w; save(); } else if (w !== 'sniper') { settings.primary = w; save(); } armoury(); }); $('arm-optics').addEventListener('click', (e) => { const b = e.target.closest('button'); if (b) { settings.optics = { ...settings.optics, [armW]: b.dataset.o }; save(); armoury(); } });
 function guide() { $('guide-keys').innerHTML = Object.entries(BINDS).map(([k, [l]]) => `<dt>${l}</dt><dd><kbd>${keyName(input.code(k))}</kbd></dd>`).join(''); for (const k of $$('[data-key]')) k.textContent = keyName(input.code(k.dataset.key)); }
 
 // ───────── settings: tabs of rows, plus the key bindings
@@ -130,19 +139,28 @@ function start(conn) {
   if (game) game.destroy(); clearTimeout(prepare.t); $('load-tip').textContent = TIPS[Math.floor(Math.random() * TIPS.length)]; $('load-bar').style.transform = 'scaleX(0)'; audio.unlock(); input.off();
   game = new Game({ renderer, audio, input, settings, conn, save, onEnd: ended }); game.takePrep = (id, mode) => { const p = prep; prep = null; return p && p.id === id && p.mode === mode ? p : null; }; game.onFail = () => { leave(); notice('Some game files could not be downloaded. Check your connection, then try again.', 0); }; show('loading'); enterFullscreen().then(() => { if (game && !game.ended) input.lock(); }); return game;
 }
-function playBots() { relaunch = playBots; const c = new LocalConnection({ mode: opts.gameMode, mapId: opts.mapId, teamSize: opts.size, botLevel: opts.botLevel, roundTime: opts.roundTime, roundsToWin: opts.roundsToWin, side: opts.side }, settings.name); start(c); c.start(); }
-function ended(r) { window.onbeforeunload = null; try { navigator.keyboard?.unlock?.(); } catch { /* unsupported */ } if (r.lost) { leave(); notice('The connection to the server was lost.'); return; } stats.matches++; if (r.win) stats.wins++; if (r.me) { stats.k += r.me.k; stats.d += r.me.d; } put('bp_stats', stats); }
+function playBots() { relaunch = playBots; const c = new LocalConnection({ mode: opts.gameMode, mapId: opts.mapId, teamSize: opts.size, botLevel: opts.botLevel, roundTime: opts.roundTime, roundsToWin: opts.roundsToWin, side: opts.side }, settings.name, standing(rank.pts).i); start(c); c.start(); }
+function train() { relaunch = train; const c = new LocalConnection({ mode: 'training', mapId: opts.mapId, teamSize: opts.targets, targets: opts.targets, drill: opts.drill, botLevel: opts.botLevel, side: 'atk' }, settings.name, standing(rank.pts).i); start(c); c.start(); }
+function ended(r) { window.onbeforeunload = null; try { navigator.keyboard?.unlock?.(); } catch { /* unsupported */ } if (r.lost) { leave(); notice('The connection to the server was lost.'); return; } stats.matches++; if (r.win) stats.wins++; if (r.me) { stats.k += r.me.k; stats.d += r.me.d; } put('bp_stats', stats); showGain(game.conn.local); }
+// points won or lost, on the end screen
+let gain = null;
+function showGain(local) {
+  const el = $('end-rank'); if (local || !gain) { el.innerHTML = local ? '<p class="small">Practice matches do not change your arena.</p>' : '<p class="small">This match had no real opponent, so your arena stays the same.</p>'; return; }
+  const g = gain, sign = g.d >= 0 ? '+' : '−', word = g.up ? `You reached ${arenaName(standing(rank.pts).i)}` : g.down ? `You dropped to ${arenaName(standing(rank.pts).i)}` : ''; gain = null; el.innerHTML = rankCard(rank.pts, `<small><strong class="${g.d >= 0 ? 'win' : 'lose'}">${sign}${Math.abs(g.d)} points</strong> ${word}</small>`); if (g.up) audio.say('arena', 2.2);
+}
 function leave() { if (game) { game.destroy(); game = null; } prep = null; window.onbeforeunload = null; try { navigator.keyboard?.unlock?.(); } catch { /* unsupported */ } if (document.fullscreenElement) document.exitFullscreen().catch(() => {}); ws.onMessage = () => {}; show(room.p ? 'room' : 'home'); }
 
 let qTimer = 0;
 // Every online match arrives here: from the queue, a room's start button, or the next match of a room while the last one is still on screen.
-ws.onMatch = (m) => { clearInterval(qTimer); audio.ui('go'); const g = start(ws); ws.matchId = m.id; g.onMessage(m); };
+ws.onOpen = () => ws.send({ t: 'rank', token: rank.token });
+ws.onRank = (m) => { Object.assign(rank, { token: m.token, pts: m.pts, n: m.n, w: m.w }); put('bp_rank', rank); if (m.change) { gain = m.change; if (m.left) { gain = null; notice(`You left a ranked match early: ${m.change.d || 'no'} points.`); } else if (game?.ended) showGain(false); } if (!game && current === 'home') home(); if (!game && current === 'arenas') arenas(); };
+ws.onMatch = (m) => { gain = null; clearInterval(qTimer); audio.ui('go'); const g = start(ws); ws.matchId = m.id; g.onMessage(m); };
 
 // ───────── private rooms
 const online = async () => { audio.unlock(); try { await ws.connect(); return true; } catch { status({ closed: true }); notice('The server cannot be reached. You can still play against bots.'); return false; } };
 const roomBg = () => { const m = room.p.opts.mapId; setBg(m === 'any' ? opts.mapId : m); prepare(600); };
 const endButtons = () => { const p = room.p; $('end-home').textContent = p ? 'Back to the room' : 'Main menu'; $('end-again').classList.toggle('hidden', !!p && !room.host); $('end-wait').classList.toggle('hidden', !p || room.host); };
-async function createRoom() { if (await online()) room.create({ gameMode: opts.gameMode, size: opts.size, mapId: opts.mapId, roundTime: opts.roundTime, roundsToWin: opts.roundsToWin, botLevel: opts.botLevel, fill: true }); }
+async function createRoom() { if (await online()) room.create({ gameMode: opts.gameMode, size: opts.size, mapId: opts.mapId, roundTime: opts.roundTime, roundsToWin: opts.roundsToWin, botLevel: opts.botLevel }); }
 async function joinRoom(code) { if (await online()) room.join(code); }
 const room = new Room({ ws, settings, on: {
   change(first) { save(); endButtons(); if (game) return; if (first) show('room'); else if (current === 'room') roomBg(); else if (current === 'home') home(); },
@@ -175,4 +193,4 @@ if (matchMedia('(pointer: coarse)').matches && !matchMedia('(any-pointer: fine)'
 let last = 0; function loop(now) { requestAnimationFrame(loop); const dt = Math.min(0.25, Math.max(0, (now - last) / 1000)); last = now; if (game && game.active) game.frame(dt); } requestAnimationFrame(loop);
 canvas.addEventListener('webglcontextlost', (e) => { e.preventDefault(); if (game) leave(); notice('The graphics driver was reset. Reload the page to continue.', 0); });
 document.documentElement.style.setProperty('--xh', settings.crosshair); $('lobby-name').value = settings.name; show('home'); { const code = new URLSearchParams(location.search).get('room'); if (code) { opts.kind = 'room'; joinRoom(code); } }
-window.__bp = { renderer, audio, input, settings, opts, stats, room, get game() { return game; }, get prep() { return prep; }, playBots, leave };
+window.__bp = { renderer, audio, input, settings, opts, stats, rank, room, get game() { return game; }, get prep() { return prep; }, playBots, train, leave };

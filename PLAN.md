@@ -15,12 +15,12 @@ match ──► rounds (prep ► action ► round end) ──► halftime side s
 
 | Area | Decision |
 |---|---|
-| Teams | Attackers vs Defenders. Sides swap at halftime. |
-| Round | **Freeze time** (10s): nobody can move; look around and pick a loadout (in Arena, a weapon from the table). **Action phase**: the round time you choose (1:00–3:00). |
-| Objective | Attackers plant the **Device** at site A or B (hold F, 4s). After planting, it goes off in 40s; the blast is lethal within about 10 m in the open and opens soft walls close by. Defenders defuse it (hold F, 6s). Teams can also win by eliminating the other team. Defenders win if time runs out before a plant. |
+| Teams | **Cinderjacks** (bring the device) vs **Gatewards** (hold the sites). Sides swap at halftime. In the code: `atk` and `def`. |
+| Round | **Freeze time** (10s): nobody can move; look around and pick a loadout (in Showdown, a weapon from the table). **Action phase**: the round time you choose (1:00–3:00). |
+| Objective | Cinderjacks plant the **Device** at site A or B (hold F, 4s). After planting, it goes off in 40s; the blast is lethal within about 10 m in the open and opens soft walls close by. Gatewards defuse it (hold F, 6s). Teams can also win by eliminating the other team. Gatewards win if time runs out before a plant. |
 | Destruction (R6) | Soft walls and barricades are grids of panels. Bullets go through them, take some damage, and break panels to make holes. Melee (V) breaks panels fast. |
-| Reinforce (R6) | Defenders hold F on a soft wall to make it a metal wall that can't be destroyed (2 per player per round). |
-| Breach charge (R6) | Attackers place a charge with G (1 per round). It blows a hole in soft walls after 2s and hurts players nearby. |
+| Reinforce (R6) | Gatewards hold F on a soft wall to make it a metal wall that can't be destroyed (2 per player per round). |
+| Breach charge (R6) | Cinderjacks place a charge with G (1 per round). It blows a hole in soft walls after 2s and hurts players nearby. |
 | Lean (R6) | Q / E peeks your camera and hitbox to the side. |
 | Gunplay (CS) | Hitscan with spread and recoil. Headshots multiply damage. ADS on right click. One life per round, then you spectate. |
 | Loadout | You pick a primary (rifle / SMG / shotgun / marksman) plus a pistol at the start of each round. There's no money system. |
@@ -185,3 +185,15 @@ WASD move · Mouse aim · LMB fire · RMB aim down sights · R reload · Shift w
 - Known limit: updates use WebSocket (TCP), so a lost packet delays the ones behind it. WebRTC data channels would avoid that.
 - **Online by default** (`server/tunnel.js`): the first room made on the host's computer opens a Cloudflare quick tunnel, checks that it answers, and only then shows the link.
 - **Small servers:** outside Windows the loop sleeps between ticks and no longer polls. A 2v2 with four people needs about 3% of one core (measured on a laptop with the same loop).
+
+## v1.4 changes: grenades in hand, training, arenas
+
+- **Names:** the sides are Cinderjacks and Gatewards. The modes are Breach (plant the device) and Showdown (weapon table, `arena` in the code), because "arena" now means the rank.
+- **Bots:** they start each round at their own pace, notice an enemy only after a time that depends on distance, angle and movement, turn with acceleration, stop before shooting, and pick weapons for the range.
+- **Sound direction:** every sound gets its own position from its first moment, with a stronger left and right difference and duller sound from behind.
+- **Weapons:** KR-47, FB-5, PD-7, SB-12, and the sidearms HC-45 and RM-44. The sidearm is chosen in the loadout.
+- **Grenades** (`shared/nade.js`): slots 3 and 4, also on the wheel. Holding fire pulls the pin and shows the flight, releasing throws. The fuse runs in the hand.
+- **Device:** carried in both hands while the code is typed, and it stays on the floor with a running clock.
+- **Rooms:** only the host has the settings. CPUs are added one by one or to all empty places, and make room for people.
+- **Training:** targets that stand, walk or shoot back, with endless ammunition and accuracy figures.
+- **Arenas** (`shared/ranks.js`, `server/ranks.js`): see the README.

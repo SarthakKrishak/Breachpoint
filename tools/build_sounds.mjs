@@ -57,9 +57,16 @@ const G = {
   lmg:     { snap: ['AK-47/C_28P', [0.61, 3.26, 6.02, 9.16]], body: ['SKS/U_19P', [2.61, 8.02, 12.79]], pb: 0.92, k: 1, low: 1.5, len: 1.1, lv: 0.92 },
   dmr:     { snap: ['SKS/U_14P', [3.58, 6.76, 10.21, 13.29]], body: ['SKS/U_19P', [2.61, 8.02, 12.79]], pb: 1, k: 1.25, low: 1.5, len: 1.4, lv: 0.95 },
   shotgun: { snap: ['Nova/O_21P', [0.43, 3.47]], body: ['Nova/O_17P', [0.69, 3.71]], pb: 0.96, k: 1.4, low: 1.5, len: 1.5, lv: 1 },
+  ak:       { snap: ['AK-47/C_34P', [0.74, 5.17, 13.56]], body: ['AK-47/C_31P', [4.41]], pb: 0.97, k: 1, low: 2, len: 1.15, lv: 0.93 },
+  bullpup:  { snap: ['AR-15/D_32P', [0.70, 5.64]], body: ['Savage 10 .300 Blackout/T_17P', [0.86, 4.25]], pb: 1.1, k: 0.8, low: 1, len: 1, lv: 0.88 },
+  pdw:      { snap: ['PPSh/P_30P', [0.97, 4.38, 8.24]], body: ['PPSh/P_16P', [0.29, 5.25, 9.04]], pb: 1.16, k: 0.55, low: 0, len: 0.75, lv: 0.72 },
+  autosg:   { snap: ['Mossberg/N_26P', [0.78, 4.57, 7.94]], body: ['Mossberg/N_30P', [1.69, 4.96]], pb: 1.02, k: 1.15, low: 1.5, len: 1.3, lv: 0.98 },
+  heavy:    { snap: ['1911/A_34P', [1.54, 6.65]], body: ['1911/A_42P', [0.94, 5.00]], pb: 0.97, k: 0.85, low: 1.5, len: 1, lv: 0.86 },
+  revolver: { snap: ['Smith & Wesson 642/V_22P', [0.67, 5.50]], body: ['Smith & Wesson 642/V_27P', [0.80, 6.21]], pb: 0.84, k: 1.15, low: 2, len: 1.3, lv: 0.95 },
   sniper:  { snap: ['Tikka/W_24P', [0.76, 5.38]], body: ['Tikka/W_29P', [0.58, 5.67]], pb: 0.95, k: 1.9, low: 1.5, len: 2.1, lv: 1 },
 };
 if (arg.guns) for (const [id, g] of Object.entries(G)) {
+  if (arg.only && !arg.only.split(',').includes(id)) continue;
   const src = (k) => wav(path.join(arg.guns, g[k][0] + '.wav'));
   for (let v = 0; v < 3; v++) {
     const s = cut(src('snap'), g.snap[1][v % g.snap[1].length], g.len), b = speed(cut(src('body'), g.body[1][v % g.body[1].length], g.len * 1.2), g.pb * (1 + (v - 1) * 0.012)); let m = mix(g.len, [b, 1], [s, 0.75]);
@@ -67,13 +74,14 @@ if (arg.guns) for (const [id, g] of Object.entries(G)) {
     m = shape(m, [[0, 0], [0.008, 0], [0.03 * K, -4], [0.07 * K, -9], [0.12 * K, -16], [0.2 * K, -23], [0.38 * K, -30], [0.7 * K, -39], [1.2 * K, -52], [2, -70]], 0.85, 18);
     const lo = each(m, (x) => biquad(biquad(x, 'lp', 170), 'hp', 45)); m = mix(g.len, [m, 1], [soft(norm(lo, 1), 2.2), 0.13 * peak(m)]);      // the weight, made of its own low end
     for (const d of [3.6, 2.6, 1.8]) m = soft(norm(m, 1), d);                      // three gentle stages: dense like a mixed gunshot instead of one thin spike
-    m = each(m, (x) => biquad(biquad(x, 'lp', 14000), 'hp', 48)); m = each(m, (x) => x.map((v, i) => v * dB(-11 * Math.min(1, Math.max(0, i / SR - 0.055 * K) / (0.16 * K))))); m = fade(norm(m, 0.93 * g.lv), g.len * 0.35);      // and a quick, clean end report(id + v, m); save(`guns/${id}${v}`, m, 4.5);
+    m = each(m, (x) => biquad(biquad(x, 'lp', 14000), 'hp', 48)); m = each(m, (x) => x.map((v, i) => v * dB(-11 * Math.min(1, Math.max(0, i / SR - 0.055 * K) / (0.16 * K))))); m = fade(norm(m, 0.93 * g.lv), g.len * 0.35);      // and a quick, clean end
+    report(id + v, m); save(`guns/${id}${v}`, m, 4.5);
   }
   let f = speed(cut(src('body'), g.body[1][0], 2), 0.94); f = each(f, (x) => biquad(biquad(biquad(x, 'lp', 2300), 'lp', 4200), 'hp', 70)); f = shape(f, [[0, 0], [0.05, -4], [0.15, -9], [0.4, -17], [0.9, -30], [1.6, -46]], 0.7, 14); const mono = f[0].map((x, i) => (x + f[1][i]) / 2);      // the same gun from across the map
   save(`guns/${id}_far`, fade(norm(soft(norm([mono], 1), 1.5), 0.8), 0.6), 3);
 }
 // ───────── explosions: slowed-down gunshots stacked on a pressure wave
-if (arg.guns) for (const [name, len, k, deep] of [['device', 5, 1, 1], ['frag', 2.4, 2.1, 0.7]]) {
+if (arg.guns && !arg.only) for (const [name, len, k, deep] of [['device', 5, 1, 1], ['frag', 2.4, 2.1, 0.7]]) {
   const a = cut(wav(path.join(arg.guns, 'Tikka/W_29P.wav')), 5.67, 2.6), b = cut(wav(path.join(arg.guns, 'Nova/O_17P.wav')), 0.69, 2.4), c = cut(wav(path.join(arg.guns, 'Mosin Nagant/M_26P.wav')), 6.1, 2.6), low = new F(Math.floor(len * SR)); let p = 0; for (let i = 0; i < low.length; i++) { const t = i / SR * k; p += 2 * Math.PI * (26 + 70 * Math.exp(-t / 0.12)) / SR; low[i] = Math.sin(p) * Math.exp(-t / 0.55) * Math.min(1, t * 400); }
   const roll = [0, 1].map(() => { const n = biquad(noise(len), 'lp', 240); for (let i = 0; i < n.length; i++) { const t = i / SR * k; n[i] *= Math.exp(-t / 1.1) * Math.min(1, t * 9); } return n; });
   let m = mix(len, [speed(a, 0.36 * k ** 0.4), 1], [speed(b, 0.5 * k ** 0.3), 0.9], [speed(c, 0.27 * k ** 0.4), 0.9, 0.012], [b, 0.6], [[low], 0.9 * deep], [norm(roll, 1), 0.5 * deep]); m = shape(m, [[0, 0], [0.08 / k, 0], [0.3 / k, -5], [0.8 / k, -12], [1.8 / k, -22], [3.5 / k, -38], [5 / k, -56]], 0.7, 12);
@@ -100,7 +108,8 @@ if (arg.steps && arg.old) {
 }
 
 // ───────── announcer: generated speech, brought forward like a voice over a radio net in a hall
-if (arg.voice) for (const k of ['atk', 'def', 'alpha', 'bravo', 'draw', 'plant', 'defuse', 'victory', 'defeat', 'last', 'swap', 'ten']) {
+if (arg.voice) for (const k of ['atk', 'def', 'alpha', 'bravo', 'draw', 'plant', 'defuse', 'victory', 'defeat', 'last', 'swap', 'ten', 'arena']) {
+  if (arg.only && !arg.only.split(',').includes(k)) continue;
   let m = speed(await load(path.join(arg.voice, `am_fenrir_${k}.wav`)), 0.965).slice(0, 1); let a = 0, b = m[0].length; while (Math.abs(m[0][a]) < 0.015) a++; while (Math.abs(m[0][b - 1]) < 0.01) b--; m = [m[0].slice(Math.max(0, a - 300), b + 1500)];
   m = each(m, (x) => biquad(biquad(biquad(biquad(x, 'hp', 150), 'low', 220, 0.8, 3), 'bell', 2900, 0.9, 5), 'lp', 8200)); let e = 0; m = norm(m, 1); m = each(m, (x) => x.map((v) => { const q = Math.abs(v); e += (q - e) * (q > e ? 0.02 : 0.0006); return v * Math.min(4, 0.5 / Math.max(0.06, e)) ** 0.55; })); m = soft(norm(m, 1), 1.7); m = verb(m, 0.9, 0.17, 4200, 0.02);
   m = fade(gain(m, Math.min(dB(-17 - rms(m, 0, b / SR - a / SR)), 0.93 / peak(m))), 0.3); console.log(k.padEnd(8), (m[0].length / SR).toFixed(2) + 's', 'level', rms(m, 0.05, 0.9).toFixed(1), 'peak', peak(m).toFixed(2)); save('voice/' + k, m, 4);
