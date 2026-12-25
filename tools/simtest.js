@@ -1,6 +1,8 @@
 // Headless sanity test: nav connectivity + full bot-vs-bot matches on every map.
 import { Sim } from '../shared/sim.js';
 import { MAP_LIST, MAPS } from '../shared/maps.js';
+import { prepare } from '../shared/tactics.js';
+for (const m of Object.values(MAPS)) await prepare(m);      // as in the real game
 
 const level = process.argv[2] || 'normal';
 const mode = process.argv[3] || 'normal';

@@ -20,8 +20,8 @@ const like = (v, d) => typeof v === typeof d && (typeof v !== 'number' || Number
 const store = (k, d) => { let s; try { s = JSON.parse(localStorage.getItem(k)); } catch { /* damaged, or a private window */ } const o = { ...d }; if (plain(s)) for (const q in s) if (!Object.hasOwn(d, q) || like(s[q], d[q])) o[q] = s[q]; return o; }, put = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch { /* private window */ } };
 
 // ───────── state
-const DEFAULTS = { name: 'Operator' + Math.floor(100 + Math.random() * 900), sens: 1, adsSens: 1, hfov: 100, brightness: 1, volume: 0.7, voice: 0.8, music: 0.6, quality: 'medium', targetFps: 60, dynRes: true, crosshair: '#7dff8a', invert: false, adsToggle: false, crouchToggle: false, radarTurn: true, leanHold: false, hrtf: true, fullscreen: true, showFps: false, optics: {}, skins: {}, binds: {} };
-const settings = store('bp_settings', DEFAULTS), save = () => put('bp_settings', settings), words = (o) => Object.fromEntries(Object.entries(o || {}).filter(([, v]) => typeof v === 'string')); settings.binds = words(settings.binds); settings.optics = words(settings.optics); settings.skins = cleanSkins(settings.skins, ARENAS.length); if (!PRIMARIES.includes(settings.primary)) delete settings.primary; if (!SIDEARMS.includes(settings.sidearm)) delete settings.sidearm; save();
+const DEFAULTS = { name: 'Operator' + Math.floor(100 + Math.random() * 900), sens: 1, adsSens: 1, hfov: 100, brightness: 1, volume: 0.7, voice: 0.8, music: 0.6, quality: 'medium', targetFps: 0, paced: 0, chipTold: false, dynRes: true, crosshair: '#7dff8a', invert: false, adsToggle: false, crouchToggle: false, radarTurn: true, leanHold: false, hrtf: true, fullscreen: true, showFps: false, usage: true, usageAsked: false, optics: {}, skins: {}, binds: {} };
+const settings = store('bp_settings', DEFAULTS), save = () => put('bp_settings', settings), words = (o) => Object.fromEntries(Object.entries(o || {}).filter(([, v]) => typeof v === 'string')); settings.binds = words(settings.binds); settings.optics = words(settings.optics); settings.skins = cleanSkins(settings.skins, ARENAS.length); if (!settings.paced) { settings.paced = 1; if (settings.targetFps === 60) settings.targetFps = 0; } /* 60 used to be the default */ if (!PRIMARIES.includes(settings.primary)) delete settings.primary; if (!SIDEARMS.includes(settings.sidearm)) delete settings.sidearm; save();
 const stats = store('bp_stats', { matches: 0, wins: 0, k: 0, d: 0 }), rank = store('bp_rank', { token: '', pts: 0, n: 0, w: 0 });
 const opts = store('bp_lobby', { kind: 'bots', gameMode: 'normal', size: 5, botLevel: 'normal', roundTime: 120, roundsToWin: 5, money: 1, side: 'atk', mapId: 'nightfall', online: 'any', drill: 'move', targets: 3 }); for (const s of $$('[data-opt]')) { const k = s.dataset.opt, L = $$('button', s).map((b) => b.dataset.v); if (L.length && !L.includes(String(opts[k]))) opts[k] = isNaN(+L[0]) ? L[0] : +L[0]; } if (!MAPS[opts.mapId]) opts.mapId = 'nightfall'; if (!MAPS[opts.online]) opts.online = 'any';
 const TIPS = ['Reload with a round left in the chamber: it is faster and you keep one extra bullet.', 'A flashbang does far less if you look away before it goes off.', 'Bullets keep going through drywall. Listen for footsteps and shoot through the wall.', 'Lean before you peek. You show less of yourself and keep both hands on the gun.', 'Leaning can work by pressing once or by holding the key. Choose under Controls.', 'Reinforced walls stop everything, breach charges included. Plan around them.', 'Crouched and walking players make almost no noise.', 'Frag grenades bounce. Bank them off a door frame.', 'Hold a frag for a second or two before you throw it, and nobody has time to run.', 'You run fastest with the knife in your hand. Have your gun out again before the next corner.', 'A stab in the back kills at once, whatever armour the other one wears.', 'Hard and Elite bots split up, fake a site and throw grenades before they come. Watch both sides.', 'Stop before you shoot. Tapping the opposite direction stops you at once.', 'Every automatic gun has its own spray pattern. Learn it, and pull the mouse the other way.', 'Every key and mouse button can be changed under Controls.', 'Throw smoke at the place you want to cross, not at your feet.', 'Fire makes people leave a corner. Be ready where they come out.', 'A smoke grenade puts out a fire at once.', 'No money for a rifle? Save it, and buy together with your team next round.', 'Close-range weapons pay the most for a kill.', 'If you survive a round, you keep your weapon, armour and grenades.', 'A defuse kit halves the time you need at the device.'];
@@ -29,7 +29,7 @@ const TIPS = ['Reload with a round left in the chamber: it is faster and you kee
 for (const id of [opts.mapId, 'op_atk', ...MAP_LIST.map((m) => m + '_s'), ...Object.keys(WEAPONS), ...Object.keys(ITEMS), 'face_atk', 'face_def']) { const i = new Image(); i.fetchPriority = 'high'; i.src = `/assets/ui/${id}.webp`; (window.__pics ||= []).push(i); }      // before the game files queue up
 let renderer, audio, input, game = null, relaunch = null, prep = null;
 const canvas = $('view');
-try { renderer = new Renderer(canvas, settings); } catch (e) { console.error(e); notice('This browser could not start WebGL 2. Turn on hardware acceleration, or try a current version of Chrome, Edge or Firefox.', 0); throw e; }
+try { renderer = new Renderer(canvas, settings); } catch (e) { console.error(e); $('bg').src = '/assets/ui/nightfall.webp'; $('bg').classList.add('on'); notice('This browser could not start WebGL 2. Turn on hardware acceleration, or try a current version of Chrome, Edge or Firefox.', 0); throw e; }
 audio = new Audio(settings); input = new Input(canvas, settings); const ws = new WsConnection();
 function notice(t, s = 6) { const n = $('notice'); n.textContent = t; n.classList.remove('hidden'); clearTimeout(notice.t); if (s) notice.t = setTimeout(() => n.classList.add('hidden'), s * 1000); }
 
@@ -42,12 +42,18 @@ function prepare(delay = 500) {
 }
 
 // ───────── screens. `current` is the only record of where the menu is; everything else follows from it.
-let current = 'home', tab = 'controls';
+let current = 'home', tab = 'controls', usage = null;
+// every screen has its own address, so a reload stays where it was and visits can be counted per screen
+const PAGES = { home: '/', play: '/play', room: '/room', armoury: '/loadout', arenas: '/arenas', guide: '/guide', settings: '/settings' };
+function address() {
+  const p = current === 'settings' && tab === 'controls' ? '/controls' : PAGES[current], to = p && !game && p !== location.pathname ? p + location.search : null;
+  if (usage) usage.screen(!game && !room.p && !/[?&]room=/.test(location.search), to); else if (to) history.replaceState(null, '', to);
+}
 function show(id) {
   if (id === 'play' && room.p) id = 'room';
   if (id === 'controls') { tab = 'controls'; id = 'settings'; } else if (id === 'settings' && current !== 'settings') tab = 'video';
   current = id; input.capture = null; for (const s of $$('.screen')) s.classList.toggle('active', s.id === 'screen-' + id); document.body.classList.toggle('menu', !game); $('backdrop').classList.toggle('soft', id !== 'home'); markNav();
-  if (id === 'home') home(); else if (id === 'play') lobby(); else if (id === 'room') { room.draw(); roomBg(); } else if (id === 'armoury') armoury(); else if (id === 'arenas') arenas(); else if (id === 'guide') guide(); else if (id === 'settings') buildSettings();
+  if (id === 'home') home(); else if (id === 'play') lobby(); else if (id === 'room') { room.draw(); roomBg(); } else if (id === 'armoury') armoury(); else if (id === 'arenas') arenas(); else if (id === 'guide') guide(); else if (id === 'settings') buildSettings(); address();
 }
 const markNav = () => { const on = current === 'settings' && tab === 'controls' ? 'controls' : current === 'room' ? 'play' : current; for (const b of $$('#nav [data-go]')) b.classList.toggle('on', b.dataset.go === on); };
 document.addEventListener('click', (e) => {
@@ -114,12 +120,14 @@ function guide() { $('guide-keys').innerHTML = Object.entries(BINDS).map(([k, [l
 
 // ───────── settings: tabs of rows, plus the key bindings
 const pct = (v) => Math.round(v * 100) + '%', TABS = {
-  video: ['Video', [['Picture', [['quality', 'Quality', { low: 'Low', medium: 'Medium', high: 'High' }, 'Low is for integrated graphics, High needs a graphics card'], ['targetFps', 'Frame rate goal', { 60: '60 fps', 75: '75 fps', 90: '90 fps', 120: '120 fps', 144: '144 fps' }], ['dynRes', 'Adjust resolution to hold the frame rate'], ['hfov', 'Field of view', 80, 120, 1, (v) => v + '°'], ['brightness', 'Brightness', 0.6, 1.6, 0.05, pct], ['fullscreen', 'Fullscreen during matches', null, 'Also keeps Ctrl+W from closing the tab'], ['showFps', 'Show frame rate and ping']]]]],
+  video: ['Video', [['Picture', [['quality', 'Quality', { low: 'Low', medium: 'Medium', high: 'High' }, 'Low is for integrated graphics, High needs a graphics card'], ['targetFps', 'Frame rate goal', { 0: 'Same as the display', 60: '60 fps', 75: '75 fps', 90: '90 fps', 120: '120 fps', 144: '144 fps' }], ['dynRes', 'Adjust resolution to hold the frame rate'], ['hfov', 'Field of view', 80, 120, 1, (v) => v + '°'], ['brightness', 'Brightness', 0.6, 1.6, 0.05, pct], ['fullscreen', 'Fullscreen during matches', null, 'Also keeps Ctrl+W from closing the tab'], ['showFps', 'Show frame rate and ping']]]]],
   audio: ['Audio', [['Volume', [['volume', 'Master volume', 0, 1, 0.01, pct], ['voice', 'Announcer', 0, 1, 0.01, pct], ['music', 'Round music', 0, 1, 0.01, pct], ['hrtf', '3D sound for headphones']]]]],
   game: ['Game', [['Game', [['name', 'Name'], ['crosshair', 'Crosshair', { '#7dff8a': 'Green', '#ffffff': 'White', '#5ff2ff': 'Cyan', '#ffe14a': 'Yellow', '#ff6ad5': 'Pink' }], ['radarTurn', 'Radar turns with you']]]]],
   controls: ['Keyboard and mouse', [['Mouse', [['sens', 'Sensitivity', 0.1, 5, 0.05, (v) => v.toFixed(2)], ['adsSens', 'Sensitivity while aiming', 0.3, 2, 0.05, (v) => v.toFixed(2) + '×'], ['invert', 'Invert vertical axis']]], ['Hold or press once', [['adsToggle', 'Aim down sight', { false: 'Hold the button', true: 'Press once' }], ['crouchToggle', 'Crouch', { false: 'Hold the key', true: 'Press once' }], ['leanHold', 'Lean (peek)', { true: 'Hold the key', false: 'Press once' }, 'With hold, letting go brings you straight back behind cover']]]]],
 };
-function applySetting(k) { save(); if (/volume|voice|music/.test(k)) audio.setVolume(); if (/quality|targetFps|dynRes/.test(k)) renderer.applyQuality(); if (k === 'crosshair') document.documentElement.style.setProperty('--xh', settings.crosshair); if (k === 'name') $('lobby-name').value = settings.name; }
+const chip = renderer.chip(), CARD = 'If your computer also has a graphics card, let the browser use it: Windows Settings, System, Display, Graphics, choose your browser, High performance. Then restart the browser.';
+function chipNote() { return chip.none ? 'Your browser draws without the graphics chip, which is slow. Turn on hardware acceleration in its settings, then restart it.' : chip.name ? `Drawn by: ${chip.name}, ${renderer.pipe.hz} pictures a second at most. ${chip.small ? 'This is the small chip inside the processor. ' + CARD : ''}` : ''; }
+function applySetting(k) { save(); if (/volume|voice|music/.test(k)) audio.setVolume(); if (/quality|targetFps|dynRes/.test(k)) renderer.applyQuality(); if (k === 'crosshair') document.documentElement.style.setProperty('--xh', settings.crosshair); if (k === 'name') $('lobby-name').value = settings.name; if (k === 'usage') answer(settings.usage); }
 function group(root, title) { const g = document.createElement('div'); g.className = 'sgroup'; g.innerHTML = `<h3>${title}</h3>`; root.append(g); return g; }
 function buildRows(root, set) {
   for (const [title, rows] of set) {
@@ -134,7 +142,7 @@ function buildRows(root, set) {
 }
 function buildSettings(note = '') {
   const root = $('settings'); root.textContent = ''; markNav(); $('set-tabs').innerHTML = Object.entries(TABS).map(([k, [n]]) => `<button role="tab" data-tab="${k}" aria-selected="${k === tab}" class="${k === tab ? 'on' : ''}">${n}</button>`).join(''); buildRows(root, TABS[tab][1]);
-  $('controls-note').textContent = tab === 'controls' ? note || 'Click an action, then press the key or mouse button you want. Esc cancels.' : ''; if (tab === 'controls') bindRows(root);
+  $('controls-note').textContent = tab === 'controls' ? note || 'Click an action, then press the key or mouse button you want. Esc cancels.' : tab === 'video' ? chipNote() : ''; if (tab === 'controls') bindRows(root);
 }
 $('set-tabs').addEventListener('click', (e) => { const b = e.target.closest('button'); if (b) { input.capture = null; tab = b.dataset.tab; buildSettings(); $('screen-settings').scrollTop = 0; } });
 // Every action has one key, mouse button or wheel direction. Taking one that is in use swaps the two.
@@ -153,22 +161,31 @@ function rebind(k, c) {
   const s = $('screen-settings'), y = s.scrollTop; buildSettings(note); s.scrollTop = y; $('settings').querySelector(`[data-bind="${k}"]`).focus({ preventScroll: true });
 }
 
+// ───────── visitor numbers, only if the server has a project number for them (see usage.js)
+const clarity = document.querySelector('meta[name="clarity"]')?.content, answer = (yes) => { settings.usage = yes; settings.usageAsked = true; save(); $('ask').classList.add('hidden'); usage?.changed(); };
+if (clarity && !navigator.globalPrivacyControl && navigator.doNotTrack !== '1') {
+  TABS.game[1].push(['Privacy', [['usage', 'Count my visits and menu clicks', null, 'Helps to improve the game. Never during matches or in rooms']]]); $('privacy').classList.remove('hidden');
+  const load = () => setTimeout(() => import('./usage.js').then((m) => { m.init(clarity, { get usage() { return settings.usage; }, get usageAsked() { return settings.usageAsked; }, ready: () => $('ask').classList.toggle('hidden', settings.usageAsked) }); usage = m; address(); }).catch(() => { /* blocked by the visitor's browser: fine */ }), 2000);
+  if (document.readyState === 'complete') load(); else addEventListener('load', load, { once: true }); $('ask-yes').addEventListener('click', () => answer(true)); $('ask-no').addEventListener('click', () => answer(false));
+}
+const kindOf = (conn) => (!conn.local ? (room.p ? 'Friends' : 'Ranked') : relaunch === train ? 'Training' : 'Bots'), smooth = (g) => (g.t > 5 ? Math.round(g.rolled / g.t / 10) * 10 : undefined);
+
 // ───────── matches
 async function enterFullscreen() { window.onbeforeunload = (e) => { if (game && !game.ended) { e.preventDefault(); return ''; } }; if (!settings.fullscreen) return; try { if (!document.fullscreenElement) await document.documentElement.requestFullscreen({ navigationUI: 'hide' }); await navigator.keyboard?.lock?.(); } catch { /* refused: the leave-page question still protects the match */ } }
 function start(conn) {
-  if (game) game.destroy(); clearTimeout(prepare.t); $('load-tip').textContent = TIPS[Math.floor(Math.random() * TIPS.length)]; $('load-bar').style.transform = 'scaleX(0)'; audio.unlock(); input.off();
+  if (game) game.destroy(); clearTimeout(prepare.t); $('load-tip').textContent = TIPS[Math.floor(Math.random() * TIPS.length)]; $('load-bar').style.transform = 'scaleX(0)'; audio.unlock(); input.off(); usage?.tell('Match started', { Match: kindOf(conn), Mode: opts.gameMode === 'arena' ? 'Showdown' : 'Breach', Map: conn.local ? opts.mapId : undefined, Bots: conn.local ? opts.botLevel : undefined, Quality: settings.quality });
   game = new Game({ renderer, audio, input, settings, conn, save, onEnd: ended }); game.takePrep = (id, mode) => { const p = prep; prep = null; return p && p.id === id && p.mode === mode ? p : null; }; game.onFail = () => { leave(); notice('Some game files could not be downloaded. Check your connection, then try again.', 0); }; show('loading'); enterFullscreen().then(() => { if (game && !game.ended) input.lock(); }); return game;
 }
 function playBots() { relaunch = playBots; const c = new LocalConnection({ mode: opts.gameMode, mapId: opts.mapId, teamSize: opts.size, botLevel: opts.botLevel, roundTime: opts.roundTime, roundsToWin: opts.roundsToWin, money: !!opts.money, side: opts.side }, settings.name, standing(rank.pts).i, cleanSkins(settings.skins, standing(rank.pts).i)); start(c); c.start(); }
 function train() { relaunch = train; const c = new LocalConnection({ mode: 'training', mapId: opts.mapId, teamSize: opts.targets, targets: opts.targets, drill: opts.drill, botLevel: opts.botLevel, side: 'atk' }, settings.name, standing(rank.pts).i, cleanSkins(settings.skins, standing(rank.pts).i)); start(c); c.start(); }
-function ended(r) { window.onbeforeunload = null; try { navigator.keyboard?.unlock?.(); } catch { /* unsupported */ } if (r.lost) { leave(); notice('The connection to the server was lost.'); return; } stats.matches++; if (r.win) stats.wins++; if (r.me) { stats.k += r.me.k; stats.d += r.me.d; } put('bp_stats', stats); showGain(game.conn.local); }
+function ended(r) { window.onbeforeunload = null; try { navigator.keyboard?.unlock?.(); } catch { /* unsupported */ } if (r.lost) { leave(); notice('The connection to the server was lost.'); return; } stats.matches++; if (r.win) stats.wins++; if (r.me) { stats.k += r.me.k; stats.d += r.me.d; } put('bp_stats', stats); usage?.tell('Match finished', { Map: game.map?.id, Result: r.win ? 'Won' : 'Not won', Fps: smooth(game) }); showGain(game.conn.local); }
 // points won or lost, on the end screen
 let gain = null;
 function showGain(local) {
   const el = $('end-rank'); if (local || !gain) { el.innerHTML = local ? '<p class="small">Practice matches do not change your arena.</p>' : '<p class="small">This match had no real opponent, so your arena stays the same.</p>'; return; }
   const g = gain, sign = g.d >= 0 ? '+' : '−', word = g.again ? 'You have met these players often today, so the match counted for less.' : g.up ? `You reached ${arenaName(standing(rank.pts).i)}` : g.down ? `You dropped to ${arenaName(standing(rank.pts).i)}` : ''; gain = null; el.innerHTML = rankCard(rank.pts, `<small><strong class="${g.d >= 0 ? 'win' : 'lose'}">${sign}${Math.abs(g.d)} points</strong> ${word}</small>`); if (g.up) audio.say('arena', 2.2);
 }
-function leave() { if (game) { game.destroy(); game = null; } prep = null; window.onbeforeunload = null; try { navigator.keyboard?.unlock?.(); } catch { /* unsupported */ } if (document.fullscreenElement) document.exitFullscreen().catch(() => {}); ws.onMessage = () => {}; show(room.p ? 'room' : 'home'); }
+function leave() { if (game) { if (chip.small && !settings.chipTold && game.t > 40 && (renderer.pipe.lite || renderer.pipe.scale < 0.75)) { settings.chipTold = true; save(); notice(`Your browser draws the game with the small graphics chip inside the processor. ${CARD}`, 25); } if (!game.ended) usage?.tell('Match left early', { Map: game.map?.id, Fps: smooth(game) }); game.destroy(); game = null; } prep = null; window.onbeforeunload = null; try { navigator.keyboard?.unlock?.(); } catch { /* unsupported */ } if (document.fullscreenElement) document.exitFullscreen().catch(() => {}); ws.onMessage = () => {}; show(room.p ? 'room' : 'home'); }
 
 let qTimer = 0;
 // Every online match arrives here: from the queue, a room's start button, or the next match of a room while the last one is still on screen.
@@ -210,7 +227,12 @@ $('p-resume').addEventListener('click', resume); $('prompt').addEventListener('c
 
 // ───────── frame loop
 if (matchMedia('(pointer: coarse)').matches && !matchMedia('(any-pointer: fine)').matches) notice('Breachpoint needs a mouse and keyboard. You can look around, but not play, on a touch screen.', 0);
-let last = 0; function loop(now) { requestAnimationFrame(loop); const dt = Math.min(0.25, Math.max(0, (now - last) / 1000)); last = now; if (game && game.active) game.frame(dt); } requestAnimationFrame(loop);
+// how often the display shows a new picture, measured while the menu is open
+const beats = []; function display(ms) {
+  if (ms < 200) beats.push(ms); if (beats.length < 90) return; beats.sort((a, b) => a - b); const hz = 1000 / beats[45]; beats.length = 0; const near = [60, 75, 90, 100, 120, 144, 165, 180, 240].find((r) => Math.abs(r - hz) < r * 0.05); renderer.pipe.hz = near || Math.round(Math.max(58, Math.min(240, hz)));
+  if (hz < 40 && !display.told && ++display.slow > 2) { display.told = true; notice('Your browser shows only ' + Math.round(hz) + ' pictures a second. Usually its energy saver does that: plug in the charger, or turn it off in the browser settings under Performance.', 14); } if (hz >= 40) display.slow = 0;
+} display.slow = 0;
+let last = 0; function loop(now) { requestAnimationFrame(loop); if (!game) display(now - last); const dt = Math.min(0.25, Math.max(0, (now - last) / 1000)); last = now; if (game && game.active) game.frame(dt); } requestAnimationFrame(loop);
 canvas.addEventListener('webglcontextlost', (e) => { e.preventDefault(); if (game) leave(); notice('The graphics driver was reset. Reload the page to continue.', 0); });
-document.documentElement.style.setProperty('--xh', settings.crosshair); $('lobby-name').value = settings.name; show('home'); { const code = new URLSearchParams(location.search).get('room'); if (code) { opts.kind = 'room'; joinRoom(code); } }
+document.documentElement.style.setProperty('--xh', settings.crosshair); $('lobby-name').value = settings.name; show(location.pathname === '/controls' ? 'controls' : Object.keys(PAGES).find((k) => k !== 'room' && PAGES[k] === location.pathname) || 'home'); { const code = new URLSearchParams(location.search).get('room'); if (code) { opts.kind = 'room'; joinRoom(code); } }
 if (/^(localhost|127\.0\.0\.1|\[::1\])$/.test(location.hostname)) window.__bp = { renderer, audio, input, settings, opts, stats, rank, room, get game() { return game; }, get prep() { return prep; }, playBots, train, leave };

@@ -5,7 +5,8 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { WebSocketServer } from 'ws';
 import { Sim } from '../shared/sim.js';
-import { MAP_LIST } from '../shared/maps.js';
+import { MAPS, MAP_LIST } from '../shared/maps.js';
+import { prepare } from '../shared/tactics.js';
 import { DT, PHASE, TIMING } from '../shared/constants.js';
 import { SnapWriter } from '../shared/protocol.js';
 import { Files } from './files.js';
@@ -25,7 +26,7 @@ const PORT = +process.env.PORT || 3000;
 const MAX_MATCHES = +process.env.MAX_MATCHES || 24, MAX_SOCKETS = +process.env.MAX_SOCKETS || 300, MAX_PER_ADDRESS = 16;
 
 // ───────────────────────────── http
-const files = new Files(ROOT), isLocal = (req) => /^(localhost|127\.0\.0\.1|\[::1\])(:|$)/.test(req.headers.host || '');
+const files = new Files(ROOT, { clarity: (process.env.CLARITY_ID || '').trim(), google: (process.env.GOOGLE_VERIFY || '').trim(), bing: (process.env.BING_VERIFY || '').trim() }), isLocal = (req) => /^(localhost|127\.0\.0\.1|\[::1\])(:|$)/.test(req.headers.host || '');
 const server = http.createServer((req, res) => {
   const path = (req.url || '/').split('?')[0];
   if (req.method !== 'GET' && req.method !== 'HEAD') return files.end(req, res, 405, 'method not allowed');
@@ -333,6 +334,15 @@ wss.on('error', () => {}); // errors are reported via the http server handler ab
 // a new version is taking over: say goodbye properly, so that browsers reconnect at once
 process.on('SIGTERM', () => { for (const ws of wss.clients) ws.close(1012); server.close(); setTimeout(() => process.exit(0), 400); });
 
+// Everything slow about a map happens once, before anybody can join: what bots know about it, the grid they walk on, and a few seconds of
+// play, after which the code runs at full speed. A small rented server would otherwise stand still for a moment when a match begins.
+async function warmUp() {
+  for (const map of Object.values(MAPS)) {
+    if (!await prepare(map)) console.warn(`[maps] shared/intel/${map.id}.js does not fit the map. Run: node tools/study.mjs`);
+    for (const mode of GAME_MODES) { const sim = new Sim({ mapId: map.id, mode, teamSize: 5, botLevel: 'normal' }), w = new SnapWriter(); for (let i = 0; i < 10; i++) sim.addBot(i % 2, 'normal'); for (let i = 0; i < 40; i++) { sim.step(); w.next(sim.snapshot()); w.message(0, null); w.message(1, null); } await new Promise((r) => setImmediate(r)); }
+  }
+}
+await warmUp();
 server.listen(PORT, () => {
-  console.log(`BREACHPOINT running → http://localhost:${PORT}`);
+  console.log(`BREACHPOINT running → http://localhost:${PORT}`); if (process.env.RENDER) files.warm(() => rooms.size > 0);
 });

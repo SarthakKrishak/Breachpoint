@@ -2,6 +2,8 @@
 //   node tools/bottest.js [--n=120] [--gun=rifle]     exits with an error when a level is faster or more exact than people are
 import { Sim } from '../shared/sim.js';
 import { DT, PHASE, PLAYER } from '../shared/constants.js';
+import { MAPS } from '../shared/maps.js'; import { prepare } from '../shared/tactics.js';
+for (const m of Object.values(MAPS)) await prepare(m);      // as in the real game
 const arg = (k, d) => (process.argv.find((a) => a.startsWith(`--${k}=`)) || `=${d}`).split('=')[1], N = +arg('n', 120), GUN = arg('gun', 'rifle');
 let seed = 11; Math.random = () => { seed = (seed * 1664525 + 1013904223) >>> 0; return seed / 4294967296; };
 const mid = (a, q = 0.5) => { a = [...a].sort((x, y) => x - y); return a.length ? a[Math.min(a.length - 1, Math.floor(a.length * q))] : NaN; }, pc = (a, b) => (b ? Math.round(a / b * 100) : 0);

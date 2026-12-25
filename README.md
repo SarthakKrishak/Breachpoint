@@ -76,12 +76,30 @@ node tools/perf.mjs dune medium --vsync=1   # frame times of a real 5v5 in Chrom
 node tools/shots.mjs out "dune-.*"          # screenshots of fixed viewpoints
 ```
 
+## Visitor numbers and heatmaps
+
+[Microsoft Clarity](https://clarity.microsoft.com) is free and shows how many people visit, from where, which screens they use, heatmaps of their clicks, recordings of visits, and events such as "Match started" with map, mode, bot level and frame rate. To switch it on:
+
+1. Sign in at clarity.microsoft.com and create a project for the website.
+2. Copy the project number (Settings, Overview, or the end of the address: `clarity.microsoft.com/projects/view/<number>`).
+3. Set the environment variable `CLARITY_ID` to it on the server. It is not a secret.
+
+Without `CLARITY_ID` nothing of it is loaded. It only sees the menu and the plain pages (`client/js/usage.js`, `page.js`): it is stopped during matches, so it costs no frame time, and in rooms, because they show other people's names. Visitors are told about it and can switch it off. Clarity's rules say that it should not be used on websites made for people under 18. `node tools/usagetest.mjs` tests all of this.
+
+## Search engines and AI assistants
+
+`server/site.js` makes everything they read, as finished HTML that needs no script: the head of the start page (title, description, share picture, structured data), the pages `/about`, `/how-to-play`, `/maps` and `/weapons`, and `robots.txt`, `sitemap.xml`, `llms.txt` and the web manifest. Names, numbers and rules come from the game's own data and guide. All crawlers are welcome, including those that collect training data for AI models; to change that, edit the list in `robots.txt` there. The public address is `homepage` in `package.json`.
+
+- **Google:** add the site at [Search Console](https://search.google.com/search-console), then submit `sitemap.xml` there. To prove that it is yours with a meta tag, set `GOOGLE_VERIFY` on the server to the value of its `content`.
+- **Bing** (also used by other search engines and assistants): the same at [Webmaster Tools](https://www.bing.com/webmasters) with `BING_VERIFY`. `node tools/indexnow.mjs` reports new or changed pages after a deployment.
+- After changing the texts, set the date `UPDATED` in `server/site.js`. `node tools/sitetest.js` checks every page, link and file, `node tools/site_images.mjs` makes the share picture and the icons again.
+
 ## Security
 
 - The server runs the match. Movement is checked for speed, walls, height and time in the air, shots for rate, ammunition and spread, and the connection time that decides how far back a shot may reach is measured by the server.
 - Nobody receives an opponent's health, ammunition or loadout. Positions of all players are sent, because hiding them behind walls would make people pop into view on slow connections. So a manipulated browser could still show opponents through walls.
 - Only pages of this server may open a connection. Connections, messages, rooms and wrong room codes are limited. Limits: `MAX_MATCHES` (24), `MAX_SOCKETS` (300).
-- The page may only run its own scripts and cannot be put in a frame.
+- The page may only run its own scripts (and Clarity's, if `CLARITY_ID` is set) and cannot be put in a frame.
 
 ## Layout
 
@@ -102,6 +120,7 @@ client/
   js/room.js    private room screen
   js/audio.js   positional sound, announcer      js/net.js    local and online connections
   js/reload.js  reload timing shared by animation and sound
+  js/usage.js   visitor numbers and heatmaps of the menu, js/page.js the same for the plain pages
   js/render.js  scene, operators, shadows        js/gfx/      materials, props, guns, effects, frame pipeline
 tools/    tests, light baker, asset preparation, screenshots
 ```
@@ -112,6 +131,7 @@ Lighting is baked. When walls, lamps or materials in `shared/maps.js` change:
 
 ```bash
 node tools/bake.mjs dune --fine       # writes client/assets/light/dune.bin
+node tools/study.mjs                  # what bots know about the maps, writes shared/intel/ (npm test fails if it is out of date)
 node tools/ui_images.mjs maps         # refreshes the menu pictures (server must be running)
 ```
 

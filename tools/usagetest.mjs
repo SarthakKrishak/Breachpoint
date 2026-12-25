@@ -1,0 +1,44 @@
+// Visitor statistics (client/js/usage.js) with Clarity's real recorder and a stand-in for its server. Needs Chrome and the internet.
+//   node tools/usagetest.mjs [port] [menu | rest | all] [picture.png]
+import { spawn } from 'node:child_process'; import { fileURLToPath } from 'node:url'; import zlib from 'node:zlib'; import { launch, sleep } from './cdp.mjs'; import { Files } from '../server/files.js';
+const P = +process.argv[2] || 3188, part = process.argv[3] || 'all', pic = process.argv[4], root = fileURLToPath(new URL('..', import.meta.url)), U = `http://localhost:${P}`; let bad = 0; const check = (n, ok, more = '') => { console.log(ok ? 'ok  ' : 'FAIL', n, more); if (!ok) bad++; };
+{ const h = (c) => new Files(root, { clarity: c }), head = (f) => f.headers({ headers: { host: 'x' } })['Content-Security-Policy'], off = h(''), evil = h('a"><script>'), on = h('abcde12345');
+  check('without a project number nothing is loaded or allowed', ![off, evil].some((f) => /name="clarity"|clarity\.ms/.test(f.page + head(f)))); check('with one, only Clarity is let in', /name="clarity" content="abcde12345"/.test(on.page) && /script-src 'self' 'sha256-[^;]+' https:\/\/\*\.clarity\.ms;/.test(head(on)) && !/unsafe-inline/.test(head(on).split('style-src')[0])); }
+const recorder = await (await fetch('https://cdn.jsdelivr.net/npm/clarity-js@0.8.78/build/clarity.min.js')).text();
+const tag = (track) => `!function(c,l,a,r,i,t,y){if(a[c].v||a[c].t)return a[c]("event",a[c].dup,i.projectId);a[c].t=!0;(t=l.createElement(r)).async=!0;t.src="https://www.clarity.ms/s/test/clarity.js";(y=l.getElementsByTagName(r)[0]).parentNode.insertBefore(t,y);a[c]("start",i);a[c].q.unshift(a[c].q.pop());a[c]("set","C_IS","0")}("clarity",document,window,"script",{projectId:"testproject",upload:"https://a.clarity.ms/collect",expire:365,cookies:[],track:${track},content:true,delay:300});`;
+const srv = spawn(process.execPath, ['server/index.js'], { cwd: root, env: { ...process.env, PORT: P, CLARITY_ID: 'testproject' }, stdio: 'ignore' }); await sleep(1500);
+async function visit(track, run, path = '/', blocked = false) {
+  const b = await launch({ width: 1280, height: 720 }), got = []; b.on('Fetch.requestPaused', ({ requestId, request: q }) => {
+    const send = (body, type, code = 200) => b.cmd('Fetch.fulfillRequest', { requestId, responseCode: code, responseHeaders: [{ name: 'Content-Type', value: type }, { name: 'Access-Control-Allow-Origin', value: U }, { name: 'Access-Control-Allow-Credentials', value: 'true' }], body: Buffer.from(body).toString('base64') }).catch(() => {});
+    if (blocked) return b.cmd('Fetch.failRequest', { requestId, errorReason: 'BlockedByClient' }).catch(() => {}); if (/\/tag\//.test(q.url)) return send(tag(track), 'text/javascript'); if (/clarity\.js/.test(q.url)) return send(recorder, 'text/javascript');
+    if (/collect/.test(q.url)) { let d = q.postDataEntries?.length ? Buffer.concat(q.postDataEntries.map((e) => Buffer.from(e.bytes || '', 'base64'))) : Buffer.from(q.postData || ''); try { d = zlib.gunzipSync(d); } catch { /* sent as text */ } got.push({ t: Date.now(), s: d.toString() }); } return send('', 'text/plain', 204);
+  });
+  await b.cmd('Fetch.enable', { patterns: [{ urlPattern: 'https://*.clarity.ms/*' }] });
+  const v = { b, got, urls: () => [...new Set(got.map((g) => { try { return new URL(JSON.parse(g.s).e.find((x) => typeof x === 'string' && x.startsWith('http'))).pathname; } catch { return '?'; } }))], text: () => got.map((g) => g.s).join('\n'), cookies: () => b.eval('return document.cookie'), live: () => b.eval('return !!window.clarity?.v'), go: (n) => b.eval(`document.querySelector('#nav [data-go="${n}"]').click()`) };
+  try { await b.goto(U + path); await b.until('document.readyState === "complete"', 60000); await b.until('window.clarity', 20000); await sleep(1200); await run(v); } catch (e) { check('run', false, e.message.slice(0, 300)); }
+  const errs = b.logs.filter((l) => /^(EXC|NET|ERROR)/.test(l) && !(blocked && /BLOCKED_BY_CLIENT/.test(l))); check('no errors on the page', !errs.length, errs.slice(0, 3).join(' | ').slice(0, 500)); await b.close();
+}
+try {
+  if (part !== 'rest') await visit(true, async ({ b, got, urls, text, cookies, live, go }) => {
+    check('visits are counted, the question is shown', await live() && await b.eval(`return !document.getElementById('ask').classList.contains('hidden')`)); if (pic) await b.shot(pic);
+    for (const n of ['play', 'armoury', 'arenas', 'guide', 'controls', 'home']) { await go(n); await sleep(700); } check('every screen is a page of its own', ['/', '/play', '/loadout', '/arenas', '/guide', '/controls'].every((u) => urls().includes(u)), urls().join(' '));
+    check('the name of the player is not sent', !text().includes(await b.eval('return __bp.settings.name'))); check('a yes keeps the cookie', (await b.eval(`document.getElementById('ask-yes').click()`), await sleep(300), /_clck/.test(await cookies())));
+    await b.eval(`window.__bpNoLock = true; __bp.settings.fullscreen = false; Object.assign(__bp.opts, { mapId: 'dune', botLevel: 'hard', kind: 'bots' }); __bp.playBots()`); await sleep(300); check('stopped as soon as a match starts', !await live()); await b.until('__bp.game?.input.enabled', 60000); const n = got.length; await sleep(6000);
+    check('nothing is recorded or sent during a match', got.length === n && !await live(), `${got.length - n} messages in 6 s`); await b.eval('__bp.game.onEnd({ win: true, me: { k: 1, d: 0 } }); __bp.leave()'); await sleep(1500); check('goes on in the menu', await live() && got.length > n);
+    check('matches are counted', /Match started/.test(text()) && /"hard"/.test(text()) && /Match finished/.test(text()) && /Match left early/.test(text())); await b.eval(`const c = __bp.room; c.p = { code: 'ABCDE' }; document.querySelector('#nav [data-go="guide"]').click()`); await sleep(400); check('and stopped in a room', !await live()); await b.eval(`__bp.room.p = null; document.querySelector('#nav [data-go="settings"]').click()`); await sleep(700); check('back again after the room', await live());
+    await b.eval(`document.querySelector('[data-tab="game"]').click(); [...document.querySelectorAll('#settings label')].find((l) => /visits/.test(l.textContent)).querySelector('input').click()`); await sleep(500); check('the name is hidden in the settings too', !text().includes(await b.eval('return __bp.settings.name'))); check('switched off in the settings: stopped, cookies gone', !await live() && !/_cl/.test(await cookies()), await cookies());
+    const m = got.length; await go('play'); await go('home'); await sleep(1500); check('and it stays off', got.length === m && !await live()); await b.goto(U + '/guide'); await b.until('window.__bp', 20000); check('a reload stays on its screen', await b.eval(`return document.getElementById('screen-guide').classList.contains('active')`)); await sleep(3500); check('and remembers the answer', got.length === m && await b.eval(`return document.getElementById('ask').classList.contains('hidden')`));
+  });
+  if (part !== 'menu') await visit(false, async ({ b, got, cookies, go }) => {
+    check('where a yes is needed first: nothing before it', !got.length && !await cookies() && await b.eval(`return !document.getElementById('ask').classList.contains('hidden')`)); await go('play'); await sleep(900); check('also not after a click', !got.length && !await cookies());
+    await b.eval(`document.getElementById('ask-yes').click()`); await sleep(1500); check('after the yes it runs', got.length > 0 && /_clck/.test(await cookies()));
+  });
+  if (part !== 'menu') await visit(true, async ({ b, got, urls, live, cookies }) => {
+    check('the plain pages are counted, with the same question', await live() && urls().includes('/about') && await b.eval(`return !document.getElementById('ask').classList.contains('hidden') && !!document.querySelector('#privacy h2')`)); if (pic) await b.shot(pic.replace('.png', '_about.png'));
+    await b.eval(`document.getElementById('ask-no').click()`); await sleep(500); const n = got.length; check('no thanks: stopped, cookies gone', !await live() && !/_cl/.test(await cookies())); await b.goto(U + '/maps'); await sleep(2500); check('and the next page asks and sends nothing', got.length === n && await b.eval(`return document.getElementById('ask').classList.contains('hidden')`));
+  }, '/about');
+  if (part !== 'menu') await visit(true, async ({ b, got }) => {
+    await b.until('window.__bp', 20000); check('with an ad blocker: no question, the menu works', !got.length && await b.eval(`document.querySelector('#nav [data-go="play"]').click(); return document.getElementById('ask').classList.contains('hidden') && document.getElementById('screen-play').classList.contains('active') && location.pathname === '/play'`));
+  }, '/', true);
+} finally { srv.kill(); }
+console.log(bad ? `${bad} FAILED` : 'OK'); process.exit(bad ? 1 : 0);

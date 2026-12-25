@@ -36,6 +36,7 @@ class Heap {
 }
 
 let warm = false;
+const GRIDS = new Map();      // map → its cells with all walls intact, looked at once and then shared by every match on it
 
 export class NavGrid {
   constructor(world, cell = 0.5) {
@@ -65,9 +66,9 @@ export class NavGrid {
   // called with all walls intact, so after the first time the result is simply copied
   rebuild() {
     this.dirty.clear();
-    if (this.pristine) { this.state.set(this.pristine); return; }
+    const { map, extraBoxes } = this.world, key = map?.id && `${map.id} ${extraBoxes.length} ${this.cs}`; this.pristine ||= GRIDS.get(key); if (this.pristine) { this.state.set(this.pristine); return; }
     for (let r = 0; r < this.h; r++) for (let c = 0; c < this.w; c++) this._eval(c, r);
-    this.pristine = this.state.slice();
+    this.pristine = this.state.slice(); if (key) GRIDS.set(key, this.pristine);
   }
 
   // changed cells are looked at once, however many panels next to them broke in the same step

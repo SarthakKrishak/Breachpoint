@@ -1,12 +1,14 @@
 // Connections: LocalConnection runs the simulation in this page (bots), WsConnection talks to the server.
 import { Sim } from '/shared/sim.js';
+import { MAPS } from '/shared/maps.js';
+import { prepare } from '/shared/tactics.js';
 import { SnapReader, InputWriter } from '/shared/protocol.js';
 
 const VERSION = document.querySelector('meta[name="version"]')?.content || '';      // the code this page was loaded with
 
 export class LocalConnection {
   constructor(opts, name, arena = null, skins = null) {
-    this.local = true; this.rtt = 0; this.paused = true; this.onMessage = () => {}; this.sim = new Sim(opts); this.sim.trust = true; const side = opts.side === 'rand' ? (Math.random() < 0.5 ? 'atk' : 'def') : opts.side || 'atk', team = side === 'atk' ? 0 : 1;
+    this.local = true; this.rtt = 0; this.paused = true; this.onMessage = () => {}; prepare(MAPS[opts.mapId]); this.sim = new Sim(opts); this.sim.trust = true; const side = opts.side === 'rand' ? (Math.random() < 0.5 ? 'atk' : 'def') : opts.side || 'atk', team = side === 'atk' ? 0 : 1;
     this.sim.addPlayer({ id: 'me', name, team, arena, skins }); if (opts.mode === 'training') { for (let i = 0; i < opts.targets; i++) this.sim.addBot(1 - team, opts.botLevel); return; } for (let t = 0; t < 2; t++) for (let i = opts.teamSize - (t === team ? 1 : 0); i > 0; i--) this.sim.addBot(t, opts.botLevel);
   }
   start() { this.paused = false; this.onMessage({ t: 'match', you: 'me', mode: 'bots', full: this.sim.fullState() }); }

@@ -5,19 +5,25 @@ import path from 'node:path';
 import zlib from 'node:zlib';
 import { promisify } from 'node:util';
 import { createHash } from 'node:crypto';
+import { Site } from './site.js';
 
 const MIME = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.json': 'application/json', '.md': 'text/plain; charset=utf-8',
   '.png': 'image/png', '.jpg': 'image/jpeg', '.webp': 'image/webp', '.svg': 'image/svg+xml', '.ico': 'image/x-icon', '.woff2': 'font/woff2',
   '.wav': 'audio/wav', '.ogg': 'audio/ogg', '.mp3': 'audio/mpeg', '.glb': 'model/gltf-binary', '.bin': 'application/octet-stream', '.rgbe': 'application/octet-stream',
 };
+const PAGES = new Set(['/', '/index.html', '/play', '/room', '/loadout', '/arenas', '/guide', '/settings', '/controls']);      // the menu's screens, all of them the same page
+const SEEN = /\.(css|webp|png|jpg|svg|woff2)$/;
 const PACK = new Set(['.html', '.js', '.css', '.json', '.svg', '.bin', '.glb', '.rgbe', '.md']);     // worth compressing
 const brotli = promisify(zlib.brotliCompress), gzip = promisify(zlib.gzip), Q = zlib.constants.BROTLI_PARAM_QUALITY;
 const hash = (data) => createHash('sha256').update(data).digest('base64url').slice(0, 16);
 const walk = (dir, ok, out = []) => { for (const e of fs.readdirSync(dir, { withFileTypes: true })) { const f = path.join(dir, e.name); if (e.isDirectory()) walk(f, ok, out); else if (ok(f)) out.push(f); } return out; };
 
 export class Files {
-  constructor(root) {
+  // site: { home, google, bing }, see site.js. clarity: project number of Microsoft Clarity, for visitor numbers and heatmaps (client/js/usage.js). Without one nothing of it is loaded or allowed.
+  constructor(root, { clarity = '', ...site } = {}) {
+    this.site = new Site({ home: JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8')).homepage, ...site });
+    this.clarity = /^[a-z0-9]{6,20}$/i.test(clarity) ? clarity : ''; if (clarity && !this.clarity) console.error('[clarity] CLARITY_ID is not a project number, so visitors are not counted');
     this.root = root; this.known = new Map(); this.store = path.join(root, '.packed'); this.at = 0;
     this.routes = [
       ['/vendor/three/', path.join(root, 'node_modules/three/build/')], ['/vendor/three-addons/', path.join(root, 'node_modules/three/examples/jsm/')],
@@ -35,19 +41,24 @@ export class Files {
     const V = `/v-${this.v}`, url = (f) => V + '/' + path.relative(f.startsWith(path.join(this.root, 'shared')) ? this.root : path.join(this.root, 'client'), f).replace(/\\/g, '/');
     const map = JSON.stringify({ imports: { three: `${V}/vendor/three/three.module.js`, 'three/addons/': `${V}/vendor/three-addons/`, '/shared/': `${V}/shared/` } });
     // every module is asked for at once; otherwise the browser finds them one import after the other
-    const first = [`${V}/vendor/three/three.module.js`, `${V}/vendor/three/three.core.js`, ...code.filter((f) => f.endsWith('.js')).map(url)].map((u) => `<link rel="modulepreload" href="${u}">`).join('');
-    this.page = Buffer.from(fs.readFileSync(page, 'utf8').replace(/<script type="importmap">[^]*?<\/script>/, () => `<meta name="version" content="${this.v}">\n<script type="importmap">${map}</script>`).replace(/<link rel="modulepreload"[^\n]*/, () => first).replace(/(href|src)="\/(css|js)\//g, `$1="${V}/$2/`));
-    this.policy = `'sha256-${createHash('sha256').update(map).digest('base64')}'`; this.pageTag = `"${hash(this.page)}"`; this.pagePacked = {};
+    const first = [`${V}/vendor/three/three.module.js`, `${V}/vendor/three/three.core.js`, ...code.filter((f) => f.endsWith('.js') && !/[\\/](usage|page)\.js$|[\\/]intel[\\/]/.test(f)).map(url)].map((u) => `<link rel="modulepreload" href="${u}">`).join('');
+    const mark = this.clarity && `<meta name="clarity" content="${this.clarity}">\n`, index = fs.readFileSync(page, 'utf8'), own = (s) => s.replace(/(href|src)="\/(css|js)\//g, `$1="${V}/$2/`), pack = (type, s) => { const body = Buffer.from(s); return { type, body, tag: `"${hash(body)}"`, packed: {} }; };
+    const html = own(this.site.start(index).replace(/<script type="importmap">[^]*?<\/script>/, () => `<meta name="version" content="${this.v}">\n${mark}<script type="importmap">${map}</script>`).replace(/<link rel="modulepreload"[^\n]*/, () => first));
+    // The start page shows its home screen before any script runs. On another screen's address that would only flash up.
+    this.docs = new Map(this.site.files(index, this.clarity ? { head: `${mark}<script type="module" src="/js/page.js"></script>\n`, body: `${/<div id="ask"[^]*?<\/div>\n/.exec(index)[0].replace('/guide" data-go="guide', '/about#privacy')}` } : undefined).map(([p, type, s]) => [p, pack(type, own(p === '/about' && this.clarity ? s.replace('<p class="end">', () => /<div id="privacy"[^]*?<\/div>\n/.exec(index)[0].replace(' class="hidden"', '').replace(/h3>/g, 'h2>') + '<p class="end">') : s))]));
+    const home = pack(MIME['.html'], html), other = pack(MIME['.html'], html.replace('class="screen active"', 'class="screen"')); for (const p of PAGES) this.docs.set(p, p === '/' || p === '/index.html' ? home : other); this.page = home.body;
+    this.policy = `'sha256-${createHash('sha256').update(map).digest('base64')}'`;
   }
 
   // Nothing but this server's own files may run or load, and no other site may put the game in a frame.
   headers(req) {
-    const host = /^[\w.\-:[\]]+$/.test(req.headers.host || '') ? req.headers.host : 'localhost';
+    const host = /^[\w.\-:[\]]+$/.test(req.headers.host || '') ? req.headers.host : 'localhost', C = this.clarity ? ' https://*.clarity.ms' : '', B = C && C + ' https://c.bing.com';
     const h = {
-      'Content-Security-Policy': `default-src 'self'; script-src 'self' ${req.bench || this.policy}; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self' blob: ws://${host} wss://${host}; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'`,
+      'Content-Security-Policy': `default-src 'self'; script-src 'self' ${req.bench || this.policy}${C}; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:${B}; connect-src 'self' blob: ws://${host} wss://${host}${B}; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'`,
       'X-Content-Type-Options': 'nosniff', 'X-Frame-Options': 'DENY', 'Referrer-Policy': 'strict-origin-when-cross-origin', 'Cross-Origin-Opener-Policy': 'same-origin', 'Cross-Origin-Resource-Policy': 'same-origin',
       'Permissions-Policy': 'camera=(), microphone=(), geolocation=(), payment=(), usb=()',
     };
+    if (req.seen) { h['Cross-Origin-Resource-Policy'] = 'cross-origin'; h['Access-Control-Allow-Origin'] = '*'; }
     if (req.headers['x-forwarded-proto'] === 'https') h['Strict-Transport-Security'] = 'max-age=15552000';
     return h;
   }
@@ -55,8 +66,9 @@ export class Files {
   async serve(req, res, local) {
     let url; try { url = decodeURIComponent((req.url || '/').split('?')[0]); } catch { return this.end(req, res, 400, 'bad request'); }
     if (url.includes('\0') || url.includes('\\')) return this.end(req, res, 400, 'bad request');
-    if (url === '/' || url === '/index.html') return this.index(req, res);
-    if (url === '/favicon.ico') url = '/favicon.svg';
+    this.refresh(); const doc = this.docs.get(url); if (doc) return this.send(req, res, { 'Content-Type': doc.type, 'Cache-Control': 'no-cache' }, doc.packed, doc.tag, async () => doc.body, true);
+    if (url.length > 1 && url.endsWith('/') && this.docs.has(url.slice(0, -1))) { res.writeHead(301, { Location: url.slice(0, -1) }); return res.end(); }
+    if (url === '/favicon.ico') url = '/assets/icon-96.png';
     if (url === '/dev.html') { if (!local) return this.end(req, res, 404, 'not found'); req.bench = [...fs.readFileSync(path.join(this.routes.find(([p]) => p === '/')[1], 'dev.html'), 'utf8').matchAll(/<script[^>]*>([\s\S]*?)<\/script>/g)].map((s) => `'sha256-${createHash('sha256').update(s[1]).digest('base64')}'`).join(' '); }      // the renderer's test bench, only on this computer
     const m = /^\/v-([0-9a-f]{12})(\/.*)$/.exec(url); if (m) url = m[2];
     const route = this.routes.find(([p]) => url.startsWith(p)), file = path.normalize(path.join(route[1], url.slice(route[0].length))), type = MIME[path.extname(file).toLowerCase()];
@@ -64,16 +76,22 @@ export class Files {
     const f = await this.info(file); if (!f) return this.end(req, res, 404, 'not found');
     // Assets keep their name when they change, so a browser looks for a newer one after a day and shows what it has meanwhile.
     const cache = m ? (m[1] === this.v ? 'public, max-age=31536000, immutable' : 'no-store') : url.startsWith('/assets/') ? 'public, max-age=86400, stale-while-revalidate=2592000' : 'no-cache';
+    req.seen = this.clarity && SEEN.test(url);      // the heatmap shows the menu as it looks, so Clarity's website has to be able to load its pictures, fonts and styles
     await this.send(req, res, { 'Content-Type': type, 'Cache-Control': cache }, f, `"${f.tag}"`, async () => f.data || fs.promises.readFile(file), PACK.has(path.extname(file)) && f.size > 900);
   }
-
-  async index(req, res) { this.refresh(); await this.send(req, res, { 'Content-Type': MIME['.html'], 'Cache-Control': 'no-cache' }, this.pagePacked, this.pageTag, async () => this.page, true); }
 
   // what is known about a file: its fingerprint, and its compressed forms once somebody has asked for them
   async info(file) {
     let st; try { st = await fs.promises.stat(file); } catch { return null; } if (!st.isFile()) return null;
     const old = this.known.get(file); if (old && old.size === st.size && old.mtime === st.mtimeMs) return old;
     const data = await fs.promises.readFile(file), f = { size: st.size, mtime: st.mtimeMs, tag: hash(data) }; this.known.set(file, f); return { ...f, data, keep: f };
+  }
+
+  // Look at everything once while nobody plays, so the first visitor does not slow down a match. busy: true while there is one
+  async warm(busy) {
+    for (const f of [...walk(path.join(this.root, 'client'), () => true), ...walk(path.join(this.root, 'shared'), (f) => f.endsWith('.js'))]) {
+      while (busy()) await new Promise((r) => setTimeout(r, 5000)); const i = await this.info(f).catch(() => null); if (i?.keep && PACK.has(path.extname(f)) && i.size > 900) await (i.keep.br ||= this.compress('br', `"${i.tag}"`, async () => i.data)).catch(() => { delete i.keep.br; }); await new Promise((r) => setTimeout(r, 20));
+    }
   }
 
   async send(req, res, head, f, tag, read, pack) {

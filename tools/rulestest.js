@@ -7,8 +7,8 @@ import { cleanSkins } from '../shared/skins.js';
 import { SMOKE, FIRE, smokeCells } from '../shared/zones.js';
 import { ARENAS, arenaOf } from '../shared/ranks.js';
 import { Ranks } from '../server/ranks.js';
-import { MAP_LIST } from '../shared/maps.js';
-import { learn } from '../shared/tactics.js';
+import { MAP_LIST, MAPS } from '../shared/maps.js';
+import { learn, prepare } from '../shared/tactics.js';
 
 let bad = 0;
 const ok = (name, v, more = '') => { if (!v) bad++; console.log(v ? 'ok  ' : 'FAIL', name, more); };
@@ -121,6 +121,7 @@ for (const mapId of MAP_LIST) {
     const s = new Sim({ mapId, mode, teamSize: 5 }); for (let i = 0; i < 10; i++) s.addPlayer({ id: 'p' + i, name: 'P', team: i % 2 }); while (s.phase !== 'prep') s.step(); const P = [...s.players.values()], A = P.filter((p) => p.team === 0), B = P.filter((p) => p.team === 1);
     let see = 0; for (const a of A) for (const b of B) for (const [ax, az] of [[0, 0], [0.45, 0], [-0.45, 0], [0, 0.45], [0, -0.45]]) if ([0.3, 1, 1.7].some((y) => s.world.los(a.x + ax, a.y + 1.6, a.z + az, b.x, b.y + y, b.z))) see++; ok(`${mapId}, ${mode}: the teams cannot see each other at the start`, A.length === 5 && B.length === 5 && !see, see ? `${see} lines of sight` : '');
   }
+  ok(`${mapId}: what bots know about the map is up to date (node tools/study.mjs)`, await prepare(MAPS[mapId]));
   const s = new Sim({ mapId, teamSize: 5 }), I = learn(s); for (const k of ['A', 'B']) ok(`${mapId}, site ${k}: several ways in, places to hold`, I[k].ways.length >= 2 && I[k].ways.some((w) => w.routes.length >= 2) && I[k].back.length >= 1 && I[k].hold.length >= 6 && I[k].after.length >= 5 && I[k].plant.length >= 3, `${I[k].ways.length} ways, ${I[k].ways.reduce((n, w) => n + w.routes.length, 0)} routes, ${I[k].hold.length} places`);
 }
 // ───────── good bots do not simply run in: they lean, use grenades and go in together

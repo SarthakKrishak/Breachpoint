@@ -1,0 +1,24 @@
+/* The plain pages around the game: about, how to play, maps, weapons (server/site.js) */
+@font-face { font-family: Saira; src: url(/assets/fonts/saira.woff2) format('woff2'); font-weight: 100 900; font-stretch: 50% 125%; font-display: swap; }
+:root { --ink: #101214; --panel: #1a1d20; --text: #e6e4de; --dim: #a9a8a1; --line: rgba(255, 255, 255, .13); --atk: #e8bf6a; --def: #86b6f0; --go: #57993a; --go2: #6db84a; font-family: Saira, 'Segoe UI', system-ui, sans-serif; font-stretch: 88%; font-size: 17px; }
+* { box-sizing: border-box; }
+html { color-scheme: dark; background: var(--ink); color: var(--text); -webkit-font-smoothing: antialiased; }
+body { margin: 0; line-height: 1.6; }
+a { color: inherit; text-underline-offset: 3px; } a:hover { color: #fff; } :focus-visible { outline: 2px solid var(--text); outline-offset: 2px; }
+header { display: flex; align-items: center; gap: 14px 30px; flex-wrap: wrap; padding: 14px max(24px, calc(50% - 520px)); background: #0c0e0f; border-bottom: 1px solid var(--line); }
+.wordmark { display: flex; align-items: center; font-size: 25px; line-height: 1; font-weight: 800; font-stretch: 112%; text-decoration: none; } .wordmark i { width: 6px; height: 23px; margin: 0 3px; background: var(--atk); clip-path: polygon(0 0, 100% 0, 55% 34%, 100% 50%, 40% 68%, 100% 100%, 0 100%, 45% 60%, 0 44%, 60% 30%); }
+nav { display: flex; flex-wrap: wrap; gap: 4px 22px; } nav a { padding: 6px 0; font-weight: 550; color: var(--dim); text-decoration: none; } nav a:hover, nav a[aria-current] { color: #fff; } header nav { flex: 1; }
+.go { padding: 10px 24px; font-weight: 700; color: #fff; text-decoration: none; text-align: center; background: linear-gradient(var(--go2), var(--go)); } .go:hover { filter: brightness(1.12); }
+main { max-width: 1088px; margin: 0 auto; padding: 44px 24px 60px; }
+h1 { margin: 0 0 16px; font-size: clamp(34px, 6vw, 50px); line-height: 1.08; font-weight: 750; text-wrap: balance; } h2 { margin: 46px 0 10px; font-size: 27px; line-height: 1.2; font-weight: 680; } h3 { margin: 24px 0 4px; font-size: 19px; font-weight: 650; }
+p, ul { max-width: 72ch; margin: 0 0 14px; } ul { padding-left: 1.2em; } li { margin-bottom: 8px; } .lead { font-size: 20px; line-height: 1.55; } .dim { color: var(--dim); }
+b.atk { color: var(--atk); } b.def { color: var(--def); } kbd { font: inherit; font-weight: 650; font-size: .9em; padding: 1px 7px; background: rgba(255, 255, 255, .13); white-space: nowrap; }
+.wide { display: block; width: 100%; height: auto; margin: 22px 0; background: var(--panel); }
+.facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(270px, 1fr)); gap: 1px; margin: 26px 0; background: var(--line); border: 1px solid var(--line); } .facts div { padding: 13px 17px; background: var(--panel); } dt { color: var(--dim); font-size: 15px; } dd { margin: 0; font-weight: 550; }
+.keys { display: grid; grid-template-columns: repeat(auto-fit, minmax(290px, 1fr)); gap: 0 34px; margin: 0; } .keys div { display: flex; justify-content: space-between; gap: 14px; padding: 7px 0; border-bottom: 1px solid var(--line); } .keys dt { color: var(--text); font-size: 16px; }
+.scroll { overflow-x: auto; } table { width: 100%; min-width: 800px; border-collapse: collapse; font-size: 16px; font-variant-numeric: tabular-nums; } td, th { padding: 9px 14px 9px 0; text-align: left; border-bottom: 1px solid var(--line); vertical-align: middle; } thead th { font-weight: 550; color: var(--dim); font-size: 14px; } tbody th { font-size: 18px; white-space: nowrap; } th small { display: block; font-size: 14px; font-weight: 400; color: var(--dim); } td img { display: block; }
+.end { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 20px; margin-top: 54px; } .end .go { font-size: 20px; padding: 14px 32px; } .end span { color: var(--dim); }
+footer { padding: 22px max(24px, calc(50% - 520px)) 34px; border-top: 1px solid var(--line); }
+.hidden { display: none !important; }
+#ask { position: fixed; left: 24px; right: 24px; bottom: 18px; display: flex; align-items: center; gap: 10px; max-width: 600px; padding: 12px 14px 12px 18px; background: #1c1f22; border: 1px solid rgba(255, 255, 255, .2); } #ask p { margin: 0; font-size: 15px; line-height: 1.4; } #ask button { flex: none; padding: 10px 18px; font: inherit; font-weight: 600; color: inherit; border: 0; background: rgba(255, 255, 255, .14); cursor: pointer; } #ask button:hover { background: rgba(255, 255, 255, .24); }
+@media (max-width: 700px) { header nav { order: 3; flex: 100%; } header .go { margin-left: auto; padding: 8px 18px; } main { padding-top: 30px; } #ask { left: 12px; right: 12px; flex-wrap: wrap; } }

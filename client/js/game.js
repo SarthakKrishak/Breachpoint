@@ -176,7 +176,8 @@ export class Game {
     e.d.forEach((d, i) => { const h = this.world.raycast(e.o[0], e.o[1], e.o[2], d[0], d[1], d[2], 110), L = h ? h.t : 110; if (i % 3 === 0 && L > 3) R.tracer(m, d, L, w.v0); if (foe && i === 0) { const k = clamp((c.x - e.o[0]) * d[0] + (c.y - e.o[1]) * d[1] + (c.z - e.o[2]) * d[2], 0, L), x = e.o[0] + d[0] * k, y = e.o[1] + d[1] * k, z = e.o[2] + d[2] * k; if (k > 4 && Math.hypot(x - c.x, y - c.y, z - c.z) < 3.2) this.audio.crack([x, y, z], k / w.v0, w.v0 > 420); } });
   }
 
-  // ───────── interpolation: players are drawn a little in the past, between two snapshots
+  // ───────── interpolation: players are drawn a little in the past, between two snapshots. If the next one is late, they keep moving for up to
+  // a twentieth of a second as they did, instead of stopping and jumping
   interpolate() {
     // Online, the buffer is only as long as it has to be: the age of the newest update at the moment a frame is drawn (98% of
     // the last three seconds), so an even connection shows the others almost live and an uneven one stays smooth.
@@ -185,10 +186,10 @@ export class Game {
       if (this.ageN % 15 === 0) { const s = A.slice().sort((a, b) => a - b); this.wantDelay = clamp(s[Math.floor((s.length - 1) * 0.98)] + 0.002, 0.012, 0.15); }
       if (this.wantDelay) this.delay += (this.wantDelay - this.delay) * 0.05;
     }
-    const S = this.snaps, rt = performance.now() / 1000 + this.offset - this.delay; let i = S.length - 1; while (i > 0 && S[i - 1].time > rt) i--; const b = S[i], a = i > 0 ? S[i - 1] : b, t = b === a ? 1 : clamp((rt - a.time) / Math.max(1e-4, b.time - a.time), 0, 1); this.viewTick = Math.round(lerp(a.tick, b.tick, t)); this.list.length = 0;
+    const S = this.snaps, rt = performance.now() / 1000 + this.offset - this.delay; let i = S.length - 1; while (i > 0 && S[i - 1].time > rt) i--; const b = S[i], a = i > 0 ? S[i - 1] : b, t = b === a ? 1 : clamp((rt - a.time) / Math.max(1e-4, b.time - a.time), 0, 1 + 0.05 / Math.max(1 / 60, b.time - a.time)); this.viewTick = Math.round(lerp(a.tick, b.tick, t)); this.list.length = 0;
     for (let n = 0; n < b.ps.length; n++) {
-      const p = b.ps[n]; let o = this.states.get(p.id), q = a.ps[n]; if (!o) this.states.set(p.id, o = {}); if (q?.id !== p.id) q = a.ps.find((v) => v.id === p.id) || p; const k = q.al !== p.al || Math.abs(q.x - p.x) + Math.abs(q.z - p.z) > 3 ? 1 : t; Object.assign(o, p);
-      o.x = lerp(q.x, p.x, k); o.y = lerp(q.y, p.y, k); o.z = lerp(q.z, p.z, k); o.yaw = lerpAngle(q.yaw, p.yaw, k); o.pitch = lerp(q.pitch, p.pitch, k); o.c = lerp(q.c, p.c, k); o.pn = lerp(q.pn, p.pn, k); o.l = lerp(q.l, p.l, k); o.sk = b.sk?.[p.id]?.[p.w] || null; this.list.push(o);
+      const p = b.ps[n]; let o = this.states.get(p.id), q = a.ps[n]; if (!o) this.states.set(p.id, o = {}); if (q?.id !== p.id) q = a.ps.find((v) => v.id === p.id) || p; const e = q.al !== p.al || Math.abs(q.x - p.x) + Math.abs(q.z - p.z) > 3 ? 1 : t, k = Math.min(1, e); Object.assign(o, p);
+      o.x = lerp(q.x, p.x, e); o.y = lerp(q.y, p.y, k); o.z = lerp(q.z, p.z, e); o.yaw = lerpAngle(q.yaw, p.yaw, k); o.pitch = lerp(q.pitch, p.pitch, k); o.c = lerp(q.c, p.c, k); o.pn = lerp(q.pn, p.pn, k); o.l = lerp(q.l, p.l, k); o.sk = b.sk?.[p.id]?.[p.w] || null; this.list.push(o);
     }
     if (this.states.size > b.ps.length) for (const id of this.states.keys()) if (!b.ps.some((p) => p.id === id)) this.states.delete(id);
   }

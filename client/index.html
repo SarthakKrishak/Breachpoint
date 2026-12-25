@@ -3,10 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Breachpoint: tactical shooter in your browser</title>
-<meta name="description" content="Break walls, hold angles, plant the device. Round-based tactical shooting against bots or other players, right in the browser.">
+<!-- site -->
 <meta name="theme-color" content="#101214">
-<link rel="icon" href="/favicon.svg" type="image/svg+xml">
 <link rel="preload" href="/assets/fonts/saira.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="/css/style.css">
 <script type="importmap">{ "imports": { "three": "/vendor/three/three.module.js", "three/addons/": "/vendor/three-addons/" } }</script>
@@ -47,17 +45,20 @@
   <span id="server-status">Checking server</span>
 </header>
 <div id="notice" class="hidden" role="alert"></div>
+<div id="ask" class="hidden" role="region" aria-label="Privacy"><p>To improve the game, visits and clicks on this site are recorded with Microsoft Clarity. Never during matches or in rooms. <a href="/guide" data-go="guide">More</a></p><button class="btn" id="ask-no">No thanks</button><button class="btn" id="ask-yes">OK</button></div>
 
 <!-- ───────── home -->
-<section id="screen-home" class="screen">
+<section id="screen-home" class="screen active">
   <div class="tiles">
-    <a class="wordmark" href="#play" data-go="play">BREACH<i></i>POINT</a>
-    <button class="tile quick" id="quick"><img id="quick-img" alt=""><span><b id="quick-t"></b><small id="quick-s"></small></span><em>Go</em></button>
+    <h1><a class="wordmark" href="/play" data-go="play" aria-label="Breachpoint">BREACH<i></i>POINT</a></h1>
+    <p class="pitch">A free tactical shooter in your browser. Break walls, plant the device, and play 1v1 to 5v5 with friends or bots. No download, no account.</p>
+    <button class="tile quick" id="quick"><img id="quick-img" src="/assets/ui/nightfall_s.webp" alt=""><span><b id="quick-t">Nightfall</b><small id="quick-s">5v5 Breach, normal bots</small></span><em>Go</em></button>
     <button class="tile" id="standing" data-go="arenas"></button>
     <div class="tile" id="career"></div>
     <div class="tile tip-tile"><h3>Field note</h3><p id="home-tip"></p></div>
   </div>
-  <button class="hero" data-go="armoury" aria-label="Open loadout"><img id="hero" src="/assets/ui/op_atk.webp" alt=""><span id="hero-name"></span></button>
+  <button class="hero" data-go="armoury" aria-label="Open loadout"><img id="hero" src="/assets/ui/op_atk.webp" alt=""><span id="hero-name" data-clarity-mask="true"></span></button>
+  <nav class="more" aria-label="About the game"><a href="/about">About</a><a href="/how-to-play">Rules</a><a href="/maps">Maps</a><a href="/weapons">Weapons</a></nav>
 </section>
 
 <!-- ───────── play -->
@@ -133,6 +134,7 @@
       <p>Smoke hides everything inside and behind it for 16 seconds, from bots as well. It flows around corners, but not through walls. The fire grenade bursts where it lands and burns there for 7 seconds. Smoke puts it out.</p></div>
     <div><h3>Keys</h3><dl class="keys" id="guide-keys"></dl><button class="btn" data-go="controls">Change controls</button></div>
   </div>
+  <div id="privacy" class="hidden"><h3>Privacy</h3><p class="small">This site works with Microsoft Clarity to see how many people visit and how the menu is used: pages, clicks, mouse movement, browser, screen size and country, and which kind of match was started. It sets cookies that recognise your browser. It is switched off during matches and in rooms, and your name is hidden. You can turn it off under Settings, Game. Microsoft explains what it does with the data in its <a href="https://privacy.microsoft.com/privacystatement" target="_blank" rel="noopener">privacy statement</a>.</p></div>
   <h3>Credits</h3><p class="small">Gun recordings: The Free Firearm Sound Library (CC0). Footsteps: congusbongus and contributors (CC-BY 3.0), Fantozzi, HaelDB (CC0). Announcer: Kokoro speech model (Apache 2.0). Surfaces, skies and props: Poly Haven (CC0). Operator: Soldier from the three.js examples. Typeface: Saira (OFL). The full list is in <a href="/assets/CREDITS.md" target="_blank" rel="noopener">CREDITS</a>.</p>
 </div></section>
 

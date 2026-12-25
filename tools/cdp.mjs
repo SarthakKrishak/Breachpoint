@@ -1,6 +1,7 @@
 // Tiny Chrome DevTools driver (no dependencies besides ws) used by the browser tests.
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
+import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import WebSocket from 'ws';
@@ -29,7 +30,7 @@ export async function launch({ width = 1920, height = 1080, vsync = false, args 
   for (let i = 0; i < 100 && !fs.existsSync(portFile); i++) await sleep(100);
   await sleep(100);
   const port = fs.readFileSync(portFile, 'utf8').split('\n')[0].trim();
-  const list = await (await fetch(`http://127.0.0.1:${port}/json`)).json();
+  const list = await new Promise((res, rej) => http.get(`http://127.0.0.1:${port}/json`, (r) => { let s = ''; r.on('data', (d) => { s += d; }); r.on('end', () => res(JSON.parse(s))); }).on('error', rej));      // fetch refuses some of the ports Chrome may pick
   const ws = new WebSocket(list.find((t) => t.type === 'page').webSocketDebuggerUrl, { maxPayload: 1 << 28 });
   await new Promise((r) => ws.on('open', r));
   let id = 0;

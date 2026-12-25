@@ -228,3 +228,20 @@ WASD move · Mouse aim · LMB fire · RMB aim down sights · R reload · Shift w
 - **Bots with a plan** (`shared/tactics.js`): the map is studied once, in small pieces during the first seconds: corners, ways in, places to hold. Attackers rush, spread out, split or fake; defenders share out angles, listen, rotate and retake together. Bots lean, throw grenades that were tried out in the simulation first, turn away from flashbangs, trade kills and run from a device that cannot be stopped. How much of this they do depends on the level.
 - **Weapons:** rounded bodies (`client/js/gfx/bodies.js`) instead of boxes, soft edges, wear on the edges, and shading in the joints that is calculated once per weapon.
 - **Knife, maps and plans need no downloads** beyond the light files of the maps.
+
+## v1.8 changes: found by search engines, and visitor numbers
+
+- **Pages for search engines and AI assistants** (`server/site.js`): about, rules, maps and weapons as finished HTML, made from the game's own data. Structured data, share picture, PNG icons (Google does not show SVG ones), sitemap, robots.txt and llms.txt. `tools/sitetest.js` checks them.
+- **The start page has its text and pictures before any script runs.** Until now a crawler without WebGL saw only an error message.
+- **Every screen of the menu has its own address**, so a reload stays where it was.
+- **Visitor numbers and heatmaps** with Microsoft Clarity, only if `CLARITY_ID` is set. Stopped during matches and in rooms, with a question to the visitor and a switch in the settings. `tools/usagetest.mjs` tests it with the real recorder.
+
+## v1.9 changes: speed
+Measured first (your laptop, and the live server), then changed only what cost time.
+- **Online matches froze when they began** (up to 0.8 s on the live server). The bots studied the map during the first seconds, and a match was slow to create. The study is now made in advance (`tools/study.mjs` → `shared/intel/`, best of 40 tries per site), all matches on a map share one grid, and the server warms up before it takes players. On a tenth of a processor core: first update after 24 ms instead of 603, longest pause 33 ms instead of 566.
+- **A match against bots stopped for a moment when the first gun with a finish came into view** (0.1 s, longer on a busy computer). All its graphics programs are now built on the loading screen; none is built during play on any map.
+- **Fewer triangles:** books and server racks without the faces nobody can see, and every scanned prop has a light version for the distance (`tools/prop_lod.mjs`, run it after `tools/pack_props.mjs`). A wide view in Highrise went from 338,000 to 128,000.
+- **Frame rate goal "Same as the display"** is the new default: 60, 120, 144 Hz and so on. If the chip cannot do that in a sharp picture, it takes every second refresh, because an even rhythm looks smoother.
+- **Very weak chips:** if even the lowest resolution is too slow, the game goes on without smoothed edges, then without glow.
+- **Settings, Video** names the graphics chip in use and says how to let the browser use the graphics card. A browser held at 30 pictures a second by its energy saver is told so, too.
+- **Online:** when an update is late, the others keep moving for up to a twentieth of a second instead of stopping and jumping.

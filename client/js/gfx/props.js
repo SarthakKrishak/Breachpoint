@@ -15,9 +15,9 @@ export function loadProp(id) {
       const q = new Uint16Array(buf, o, p.nv * 3); o += al(p.nv * 6); const uv = new Uint16Array(buf, o, p.nv * 2); o += al(p.nv * 4); const nr = new Int8Array(buf, o, p.nv * 3); o += al(p.nv * 3); const ix = new Uint16Array(buf, o, p.ni);
       const P = new Float32Array(p.nv * 3), U = new Float32Array(p.nv * 2); for (let i = 0; i < P.length; i++) P[i] = p.po[i % 3] + q[i] / 65535 * p.ps[i % 3]; for (let i = 0; i < U.length; i++) U[i] = p.uo[i % 2] + uv[i] / 65535 * p.us[i % 2];
       g.setAttribute('position', new THREE.BufferAttribute(P, 3)); g.setAttribute('normal', new THREE.BufferAttribute(new Int8Array(nr), 3, true)); g.setAttribute('uv', new THREE.BufferAttribute(U, 2)); g.setIndex(new THREE.BufferAttribute(new Uint16Array(ix), 1));
-      g.computeBoundingBox(); box.union(g.boundingBox);
+      g.computeBoundingBox(); box.union(g.boundingBox); let lo = null; if (p.lo) { lo = new THREE.BufferGeometry(); for (const k in g.attributes) lo.setAttribute(k, g.attributes[k]); lo.setIndex(new THREE.BufferAttribute(new Uint16Array(new Uint16Array(buf, 4 + n + p.lo.off, p.lo.ni)), 1)); lo.boundingBox = g.boundingBox; }      // the same points with fewer triangles (tools/prop_lod.mjs)
       const [d, nn, a] = await Promise.all([T(p.tex.d, true), T(p.tex.n), T(p.tex.a)]);
-      return { name: p.name, geo: g, mat: propMat({ d, n: nn, a }, { cut: p.alpha, metal: a ? 1 : 0, rough: a ? 1 : 0.6, ao: /arm/i.test(p.tex.a || '') ? 1 : 0, emis: p.tex.d ? 0 : [9, 7, 4.5] }), map: d, cut: p.alpha };
+      return { name: p.name, geo: g, lo, mat: propMat({ d, n: nn, a }, { cut: p.alpha, metal: a ? 1 : 0, rough: a ? 1 : 0.6, ao: /arm/i.test(p.tex.a || '') ? 1 : 0, emis: p.tex.d ? 0 : [9, 7, 4.5] }), map: d, cut: p.alpha };
     }));
     return { parts, box };
   })().catch((e) => { cache.delete(id); throw e; }));
@@ -41,6 +41,7 @@ export class Dresser {
           m.compose(new THREE.Vector3(o.x, o.y, o.z), q.setFromAxisAngle(up, o.rot * Math.PI / 2 + o.spin), s).multiply(new THREE.Matrix4().makeTranslation(-c.x, -box.min.y, -c.z)); im.setMatrixAt(i, m);
         });
         im.computeBoundingSphere(); im.userData.shared = true; if (!p.cut) im.layers.enable(2); group.add(im);
+        if (p.lo) { const f = new THREE.InstancedMesh(p.lo, p.mat, list.length); f.instanceMatrix.array.set(im.instanceMatrix.array); f.boundingSphere = im.boundingSphere.clone(); f.count = 0; f.userData.shared = f.userData.far = true; im.userData.lo = f; group.add(f); }      // filled by the renderer with whatever is far away
       }
     }));
   }
@@ -135,9 +136,9 @@ export class Dresser {
   rack(o) {
     const { g, X, x0, x1, z0, z1, h } = o, n = Math.max(1, Math.round(o.L / .75)); g.box(x0 + .03, .04, z0 + .03, x1 - .03, h - .02, z1 - .03, 'black', '', true);
     for (let i = 0; i < n; i++) { const t0 = i / n, t1 = (i + 1) / n; for (const s of [0, 1]) {
-      const fr = (a, y, A, Y, e, m) => { if (X) { const q = x0 + o.w * t0, W = o.w / n; s ? g.box(q + a * W, y, z1 - .03, q + A * W, Y, z1 - .03 + e, m, 'Z', true) : g.box(q + a * W, y, z0 + .03 - e, q + A * W, Y, z0 + .03, m, 'z', true); } else { const q = z0 + o.d * t0, W = o.d / n; s ? g.box(x1 - .03, y, q + a * W, x1 - .03 + e, Y, q + A * W, m, 'X', true) : g.box(x0 + .03 - e, y, q + a * W, x0 + .03, Y, q + A * W, m, 'x', true); } };
+      const fr = (a, y, A, Y, e, m, no = '') => { const k = no && (X ? 'xX' : 'zZ') + no; if (X) { const q = x0 + o.w * t0, W = o.w / n; s ? g.box(q + a * W, y, z1 - .03, q + A * W, Y, z1 - .03 + e, m, 'Z' + k, true) : g.box(q + a * W, y, z0 + .03 - e, q + A * W, Y, z0 + .03, m, 'z' + k, true); } else { const q = z0 + o.d * t0, W = o.d / n; s ? g.box(x1 - .03, y, q + a * W, x1 - .03 + e, Y, q + A * W, m, 'X' + k, true) : g.box(x0 + .03 - e, y, q + a * W, x0 + .03, Y, q + A * W, m, 'x' + k, true); } };      // no: also without the sides and these faces
       fr(0, 0, .06, h, .03, 'rack'); fr(.94, 0, 1, h, .03, 'rack'); fr(.06, 0, .94, .1, .03, 'rack'); fr(.06, h - .08, .94, h, .03, 'rack');
-      for (let y = .13, k = 0; y < h - .2; k++) { const r = hash(o.cx * 3 + i, o.cz + s * 7, k), u = r > .7 ? .178 : .089; fr(.08, y, .92, y + u - .008, .012 + r * .012, r > .4 ? 'metal_dark' : 'rack'); if (r > .15) for (let q = 0; q < 1 + (r * 4 | 0); q++) fr(.12 + q * .035, y + .03, .135 + q * .035, y + .042, .027, r * 10 % 1 > .3 ? 'glow_green' : 'glow_blue'); y += u; } } void t1; }
+      for (let y = .13, k = 0; y < h - .2; k++) { const r = hash(o.cx * 3 + i, o.cz + s * 7, k), u = r > .7 ? .178 : .089; fr(.08, y, .92, y + u - .008, .012 + r * .012, r > .4 ? 'metal_dark' : 'rack', 'Y'); if (r > .15) for (let q = 0; q < 1 + (r * 4 | 0); q++) fr(.12 + q * .035, y + .03, .135 + q * .035, y + .042, .027, r * 10 % 1 > .3 ? 'glow_green' : 'glow_blue', 'yY'); y += u; } } void t1; }
   }
   counter(o) {
     const { g, x0, x1, z0, z1, h } = o; g.box(x0 + .03, .08, z0 + .02, x1 - .02, h - .05, z1 - .02, 'desk', '', true); g.box(x0 + .08, 0, z0 + .06, x1, .08, z1 - .06, 'black', 'yY', true); g.cham(x0, h - .05, z0, x1, h, z1, .01, 'counter');
@@ -148,7 +149,7 @@ export class Dresser {
     if (o.h > 1.6) {                                                   // cabinet / bookshelf
       const { g, X, x0, x1, z0, z1, h } = o, n = Math.max(1, Math.round(o.L / 1)), m = 'desk_dark'; g.box(x0 + .02, 0, z0 + .02, x1 - .02, h - .03, z1 - .02, m, '', true); g.cham(x0, h - .04, z0, x1, h, z1, .008, m);
       for (let i = 0; i <= n; i++) { const t = i / n; if (X) { g.box(x0 + (o.w - .05) * t, 0, z0, x0 + (o.w - .05) * t + .05, h - .04, z1, m, 'y', true); } else g.box(x0, 0, z0 + (o.d - .05) * t, x1, h - .04, z0 + (o.d - .05) * t + .05, m, 'y', true); }
-      for (let j = 0; j < 5; j++) { const y = .06 + j * (h - .1) / 5; if (X) g.box(x0, y, z0, x1, y + .03, z1, m, '', true); else g.box(x0, y, z0, x1, y + .03, z1, m, '', true); for (let q = .08; q < o.L - .12;) { const r = hash(q * 9, o.cx, j), l = .025 + r * .04, H = .2 + r * .1, c = ['car_blue', 'container_red', 'container_green', 'white', 'sandstone', 'black'][r * 6 | 0]; if (r > .12) { if (X) { g.box(x0 + q, y + .03, z0 + .005, x0 + q + l, y + .03 + H, z0 + .02, c, 'z', true); g.box(x0 + q, y + .03, z1 - .02, x0 + q + l, y + .03 + H, z1 - .005, c, 'Z', true); } else { g.box(x0 + .005, y + .03, z0 + q, x0 + .02, y + .03 + H, z0 + q + l, c, 'x', true); g.box(x1 - .02, y + .03, z0 + q, x1 - .005, y + .03 + H, z0 + q + l, c, 'X', true); } } q += l + .003; } }
+      for (let j = 0; j < 5; j++) { const y = .06 + j * (h - .1) / 5; if (X) g.box(x0, y, z0, x1, y + .03, z1, m, '', true); else g.box(x0, y, z0, x1, y + .03, z1, m, '', true); for (let q = .08; q < o.L - .12;) { /* books show their backs and tops only: there are thousands of them */ const r = hash(q * 9, o.cx, j), l = .025 + r * .04, H = .2 + r * .1, c = ['car_blue', 'container_red', 'container_green', 'white', 'sandstone', 'black'][r * 6 | 0]; if (r > .12) { if (X) { g.box(x0 + q, y + .03, z0 + .005, x0 + q + l, y + .03 + H, z0 + .02, c, 'zxXY', true); g.box(x0 + q, y + .03, z1 - .02, x0 + q + l, y + .03 + H, z1 - .005, c, 'ZxXY', true); } else { g.box(x0 + .005, y + .03, z0 + q, x0 + .02, y + .03 + H, z0 + q + l, c, 'xzZY', true); g.box(x1 - .02, y + .03, z0 + q, x1 - .005, y + .03 + H, z0 + q + l, c, 'XzZY', true); } } q += l + .003; } }
       return;
     }
     if (o.h < 1.15 && this.office) { const { g, x0, x1, z0, z1, h } = o; g.cham(x0, h - .045, z0, x1, h, z1, .008, 'counter'); g.box(x0 + .12, h - .1, z0 + .12, x1 - .12, h - .045, z1 - .12, 'metal_dark', '', true); for (const [a, b] of [[x0 + .1, z0 + .1], [x1 - .16, z0 + .1], [x0 + .1, z1 - .16], [x1 - .16, z1 - .16]]) g.box(a, 0, b, a + .06, h - .045, b + .06, 'metal_dark', '', true); return; }

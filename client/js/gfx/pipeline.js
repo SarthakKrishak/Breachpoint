@@ -9,7 +9,7 @@ const rt = (w, h, o = {}) => new THREE.WebGLRenderTarget(w, h, { format: THREE.R
 
 export class Pipeline {
   constructor(gl) {
-    this.gl = gl; this.scale = 1; this.auto = true; this.target = 60; this.w = this.h = 1; this.samples = 4; this.bloom = true;
+    this.gl = gl; this.scale = 1; this.auto = true; this.target = 60; this.goal = 0; this.hz = 60; this.lite = 0; this.short = 0; this.mean = 0; this.n = 0; this.w = this.h = 1; this.samples = 4; this.bloom = true;
     this.tri = new THREE.Mesh(new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute([-1, -1, 0, 3, -1, 0, -1, 3, 0], 3)).setAttribute('uv', new THREE.Float32BufferAttribute([0, 0, 2, 0, 0, 2], 2))); this.tri.frustumCulled = false;
     this.qs = new THREE.Scene(); this.qs.add(this.tri); this.qs.matrixWorldAutoUpdate = false; this.cam = new THREE.Camera();
     this.down = pass(`uniform sampler2D tex; uniform vec2 px, sc, mx; uniform float th; void main() { vec2 u = vUv * sc; vec3 s = vec3(0.); float W = 0.; for (int i = 0; i < 4; i++) { vec2 o = vec2(i & 1, i >> 1) * 2. - 1.; vec3 c = min(texture(tex, min(u + o * px, mx)).rgb, vec3(24.)); float w = 1. / (1. + max(c.r, max(c.g, c.b)) * .25); s += c * w; W += w; } gl_FragColor = vec4(s / W, 1.); }`, { tex: { value: null }, px: { value: new THREE.Vector2() }, sc: { value: new THREE.Vector2(1, 1) }, mx: { value: new THREE.Vector2(1, 1) }, th: { value: 0 } });
@@ -33,7 +33,7 @@ void main() {
   }
 
   setup(w, h, o) {                                                     // called on resize / quality change only
-    Object.assign(this, o); w = Math.max(2, Math.round(w * this.max)); h = Math.max(2, Math.round(h * this.max));
+    this.asked = [w, h, o]; Object.assign(this, o); if (this.lite) this.samples = 0; if (this.lite > 1) { this.bloom = false; this.u.bloom.value = 0; } w = Math.max(2, Math.round(w * this.max)); h = Math.max(2, Math.round(h * this.max));
     if (this.hdr && this.w === w && this.h === h && this.hdr.samples === this.samples) return;
     this.w = w; this.h = h; for (const t of [this.hdr, ...(this.b || []), ...(this.t || [])]) t?.dispose();
     this.hdr = rt(w, h, { depthBuffer: true, samples: this.samples }); this.b = [4, 8, 16].map((d) => rt(Math.ceil(w / d), Math.ceil(h / d))); this.t = this.b.map((r) => rt(r.width, r.height));
@@ -50,10 +50,19 @@ void main() {
   // Pick the resolution for the next frame. Every measurement is turned into "cost at full resolution", so a
   // heavier view lowers the resolution within a frame or two, and it climbs back slowly.
   adapt(frameMs) {
-    const c = this.gl.getContext(), take = (ms, sc) => { this.gpu = ms; const f = ms / (0.25 + 0.75 * sc * sc); if (f > 400) return; this.full = !this.full ? f : this.full + (f - this.full) * (f > this.full ? 0.5 : 0.05); };
+    const c = this.gl.getContext(), take = (ms, sc) => { this.gpu = ms; const f = ms / (0.25 + 0.75 * sc * sc); if (f > 400) return; this.full = !this.full ? f : this.full + (f - this.full) * (f > this.full ? 0.5 : 0.05); this.mean = this.mean ? this.mean + (f - this.mean) * 0.02 : f; };
     while (this.q.length) { const q = this.q[0]; if (!c.getQueryParameter(q, c.QUERY_RESULT_AVAILABLE)) break; if (!c.getParameter(this.ext.GPU_DISJOINT_EXT) && !this.skip) take(c.getQueryParameter(q, c.QUERY_RESULT) / 1e6, q.scale); c.deleteQuery(q); this.q.shift(); } if (this.skip) this.skip--;
     if (!this.ext) take(Math.min(60, frameMs) * 0.8, this.scale); if (!this.auto) { this.scale = 1; return; } if (!this.full) return;
-    const v = Math.max(this.min, Math.min(1, Math.sqrt(Math.max(0, (1000 / this.target * 0.74 / this.full - 0.25) / 0.75)))); if (v < this.scale - 0.015) this.scale = v; else if (v > this.scale + 0.03 && --this.hold < 0) { this.scale = Math.min(v, this.scale + 0.02); this.hold = 8; }
+    if (this.n++ % 30 === 0) this.pace(); const s = this.fits(this.target, this.full), v = Math.max(this.min, Math.min(1, s));
+    if (s < this.min * 0.97) { if (++this.short > 90 && this.lite < 2) { this.lite++; this.short = 0; this.setup(...this.asked); this.skip = 6; this.full = this.mean = 0; return; } } else if (this.short) this.short--;      // too slow even at the lowest resolution: do without smooth edges, then without glow
+    if (v < this.scale - 0.015) this.scale = v; else if (v > this.scale + 0.03 && --this.hold < 0) { this.scale = Math.min(v, this.scale + 0.02); this.hold = 8; }
+  }
+  // the resolution at which a picture of this cost is ready in time for so many a second
+  fits(rate, cost) { return Math.sqrt(Math.max(0, (1000 / rate * 0.74 / cost - 0.25) / 0.75)); }
+  // How many pictures a second to aim for: the player's choice, or as many as the display shows. If the graphics chip cannot do that in a
+  // sharp picture, every second (or third) refresh, because an even rhythm looks smoother than a higher rate that stumbles.
+  pace() {
+    if (this.goal) { this.target = this.goal; return; } const L = [this.hz, this.hz / 2, this.hz / 3].filter((r, i) => !i || r > 58); this.target = (this.mean && L.find((r) => this.fits(r, this.mean) > (r > this.target ? 0.92 : 0.8))) || (this.mean ? L[L.length - 1] : this.hz);
   }
   region() { const w = Math.round(this.w * this.scale / 8) * 8 || 8, h = Math.max(8, Math.round(this.h * Math.min(1, w / this.w))), W = Math.min(this.w, w), H = Math.min(this.h, h); this.hdr.viewport.set(0, 0, W, H); this.u.sc.value.set(W / this.w, H / this.h); this.u.mx.value.set((W - 0.5) / this.w, (H - 0.5) / this.h); return this.hdr; }
 

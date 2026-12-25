@@ -7,8 +7,17 @@ const rand = Math.random, yawTo = (dx, dz) => Math.atan2(-dx, -dz), wrap = (a) =
 const LEAN = 0.42, EYE = 1.55, LOW = 0.62;
 const len = (p, a = 0, b = p.length - 1) => { let L = 0; for (let i = a + 1; i <= b; i++) L += Math.hypot(p[i][0] - p[i - 1][0], p[i][1] - p[i - 1][1]); return L; };
 
-// ───────────────────────── map study: ways into the sites, corners, places to hold. Worked out once per map in small pieces, a piece per step.
-const BOOK = new Map();
+// ───────────────────────── map study: ways into the sites, corners, places to hold. It takes a computer about half a second per map, so the results
+// are made in advance (tools/study.mjs → shared/intel/<map>.js) and a match only reads them. Without a fitting file it is worked out
+// during the first match, in small pieces.
+const BOOK = new Map(), STUDY = 1;      // raise STUDY when the study below changes
+// a fingerprint of everything the study looks at, so notes about an older map are never used
+export function mark(map) { let h = 2166136261; const s = JSON.stringify([STUDY, map.bounds, map.boxes.map((b) => [b.min, b.max]), map.softWalls.map((w) => [w.kind, w.axis, w.min, w.max]), map.sites, map.spawns]); for (let i = 0; i < s.length; i++) h = Math.imul(h ^ s.charCodeAt(i), 16777619); return (h >>> 0).toString(36); }
+export function notes(map, book) { const round = (v) => (typeof v === 'number' ? Math.round(v * 1000) / 1000 : v), slim = (w) => { const { path, ...o } = w; return w.routes ? o : w; }, site = (s) => ({ ...s, ways: s.ways.map(slim) }); return JSON.stringify({ mark: mark(map), A: site(book.A), B: site(book.B), angles: book.angles }, (k, v) => round(v)); }
+// true if the notes belong to this map
+export function provide(map, n) { if (!n || n.mark !== mark(map)) return false; if (BOOK.get(map.id)?.ready) return true; for (const k of ['A', 'B']) for (const w of n[k].ways) w.path = w.routes[0]; BOOK.set(map.id, { ready: true, A: n.A, B: n.B, angles: n.angles, job: null, sim: null }); return true; }
+export const forget = (id) => BOOK.delete(id), known = (id) => !!BOOK.get(id)?.ready;
+export const prepare = async (map) => known(map.id) || import(`./intel/${map.id}.js`).then((m) => provide(map, m.default), () => false);
 export function intel(sim) {
   let b = BOOK.get(sim.map.id); if (!b) BOOK.set(sim.map.id, b = { ready: false, A: null, B: null, angles: [], job: null, sim: null });
   if (!b.ready && (!b.job || (b.sim !== sim && Date.now() - (b.at || 0) > 2000))) { b.job = study(sim, b); b.sim = sim; }      // the match that began it may be over

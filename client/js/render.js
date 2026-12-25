@@ -14,14 +14,15 @@ import { loadHands } from './gfx/hands.js';
 import { WEAPONS, ITEMS, NADE_IDS, opticFor } from '/shared/constants.js';
 import { MAT, addBox, addCyl, mergeModel, gunMesh, worldMesh } from './gfx/guns.js';
 import { ARC } from './arc.js';
+import { SKINS } from '/shared/skins.js';
 import { Display, mmss } from './gfx/display.js';
 
 const QUALITY = {
-  low: { px: 0.8, min: 0.45, aa: 0, tex: 256, aniso: 2, shadow: 2048, dyn: 512, bloom: false, macro: false, fx: 0.6, scope: 448, sharp: 0.45 },
-  medium: { px: 1, min: 0.5, aa: 2, tex: 512, aniso: 2, shadow: 2048, dyn: 1024, bloom: true, macro: true, fx: 0.85, scope: 640, sharp: 0.3 },
-  high: { px: 1.5, min: 0.65, aa: 4, tex: 1024, aniso: 8, shadow: 4096, dyn: 1024, bloom: true, macro: true, fx: 1, scope: 896, sharp: 0.2 },
+  low: { px: 0.8, min: 0.45, aa: 0, tex: 256, aniso: 2, shadow: 2048, dyn: 512, bloom: false, macro: false, fx: 0.6, scope: 448, sharp: 0.45, near: 7 },
+  medium: { px: 1, min: 0.5, aa: 2, tex: 512, aniso: 2, shadow: 2048, dyn: 1024, bloom: true, macro: true, fx: 0.85, scope: 640, sharp: 0.3, near: 10 },
+  high: { px: 1.5, min: 0.65, aa: 4, tex: 1024, aniso: 8, shadow: 4096, dyn: 1024, bloom: true, macro: true, fx: 1, scope: 896, sharp: 0.2, near: 18 },
 };
-const ownProp = (im) => { im.geometry.boundingSphere || im.geometry.computeBoundingSphere(); im.instanceMatrix.setUsage(THREE.DynamicDrawUsage); const all = im.instanceMatrix.array.slice(); return { im, all, now: Array.from({ length: im.count }, (_, i) => i), balls: Array.from({ length: im.count }, (_, i) => im.geometry.boundingSphere.clone().applyMatrix4(new THREE.Matrix4().fromArray(all, i * 16))) }; };
+const ownProp = (im) => { im.geometry.boundingSphere || im.geometry.computeBoundingSphere(); const lo = im.userData.lo || null; for (const m of [im, lo]) m?.instanceMatrix.setUsage(THREE.DynamicDrawUsage); const all = im.instanceMatrix.array.slice(), order = () => Array.from({ length: im.count }, (_, i) => i); return { im, lo, all, now: order(), nowLo: order(), balls: Array.from({ length: im.count }, (_, i) => im.geometry.boundingSphere.clone().applyMatrix4(new THREE.Matrix4().fromArray(all, i * 16))) }; };
 const BIAS = new THREE.Matrix4().set(0.5, 0, 0, 0.5, 0, 0.5, 0, 0.5, 0, 0, 0.5, 0.5, 0, 0, 0, 1), _v = new THREE.Vector3(), _w = new THREE.Vector3(), _m4 = new THREE.Matrix4(), N6 = [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]];
 const DUST = { drywall: 0xe6e2d8, plaster: 0xe0c49c, plywood: 0xb08a58, wood: 0x8a6238, sand: 0xc9a878, mud: 0xb8925f, sandstone: 0xd4b088, sandstone_dark: 0xb89468, brick: 0x9a6a58, brick_dark: 0x7a5a4c, concrete: 0xa8a49c, concrete_wall: 0xc8c4bc, asphalt: 0x6a6a6a, dock: 0x9c9c98, carpet: 0x5a6472, crate: 0xb08a58 };
 const METAL = /metal|container|car|truck|rack|barrel|roof$|reinforced|glass|counter|shed|hull|crane/, WOOD = /wood|crate|desk|table|palm|plywood/;
@@ -36,10 +37,15 @@ export class Renderer {
     this.pipe = new Pipeline(gl); this.vm = new Viewmodel(this.scene); this.fx = new Fx(this.scene, 1); this.clouds = new Clouds(this.fx); G.uNoise.value = noise3(); this.players = new Map(); this.charges = new Map(); this.props = []; this.nades = new Map(); this.expo = 1; this.shake = 0; this.quake = 0; this.zoom = 1; this.ads = 0; this.hurtAmt = 0; this.flashAmt = 0; this.deadAmt = 0; this.depth = new THREE.MeshBasicMaterial({ side: THREE.DoubleSide, colorWrite: false, polygonOffset: true, polygonOffsetFactor: 1.5, polygonOffsetUnits: 3 }); this.sunCam = new THREE.OrthographicCamera(); this.dynCam = new THREE.OrthographicCamera(-16, 16, 16, -16, 1, 120); this.sunCam.layers.set(2); this.depthS = this.depth.clone(); this.pool = []; this.frustum = new THREE.Frustum(); this.ball = new THREE.Sphere(new THREE.Vector3(), 2.2);
     this.applyQuality(); window.addEventListener('resize', () => this.resize()); loadSoldier().catch(() => {}); loadHands().catch(() => {});
   }
+  // the graphics chip the browser chose. A page cannot choose it, but it can tell the player
+  chip() {
+    const g = this.gl.getContext(), e = g.getExtension('WEBGL_debug_renderer_info'), s = String((e && g.getParameter(e.UNMASKED_RENDERER_WEBGL)) || ''), name = (s.match(/^ANGLE \([^,]*, (?:ANGLE Metal Renderer: )?(.*?)(?: \(0x\w+\))?(?: Direct3D.*|, .*)?\)?$/)?.[1] || s).replace(/\((R|TM)\)/gi, '').trim();
+    return { name, none: /swiftshader|basic render|llvmpipe|software/i.test(s), small: /\b(hd|uhd|iris)\b.*graphics|\b(hd|uhd) graphics|radeon (rx )?(vega )?(\d+ )?graphics|radeon vega \d+\b(?!.*(56|64))/i.test(name) };
+  }
   get Q() { return QUALITY[this.settings.quality] || QUALITY.medium; }
 
   applyQuality() {
-    const q = this.Q; setMacro(q.macro); this.pipe.target = this.settings.targetFps || 60; this.pipe.auto = this.settings.dynRes !== false; this.pipe.min = q.min; this.pipe.full = 0; this.pipe.scale = 0.8; this.pipe.u.sharp.value = q.sharp; if (!q.bloom) this.pipe.u.bloom.value = 0; else this.pipe.u.bloom.value = 0.07;
+    const q = this.Q; setMacro(q.macro); this.pipe.goal = this.settings.targetFps || 0; this.pipe.target = this.pipe.goal || this.pipe.hz; this.pipe.lite = this.pipe.short = this.pipe.mean = 0; this.pipe.auto = this.settings.dynRes !== false; this.pipe.min = q.min; this.pipe.full = 0; this.pipe.scale = 0.8; this.pipe.u.sharp.value = q.sharp; if (!q.bloom) this.pipe.u.bloom.value = 0; else this.pipe.u.bloom.value = 0.07;
     this.shTex?.dispose(); this.dyTex?.dispose(); const mk = (n) => { const d = new THREE.DepthTexture(n, n, THREE.UnsignedIntType); d.compareFunction = THREE.LessEqualCompare; d.minFilter = d.magFilter = THREE.LinearFilter; const t = new THREE.WebGLRenderTarget(n, n, { depthTexture: d, generateMipmaps: false, format: THREE.RedFormat }); this.gl.setRenderTarget(t); this.gl.clear(); return t; };
     this.shTex = mk(q.shadow); this.dyTex = mk(q.dyn); G.uShadowMap.value = this.shTex.depthTexture; G.uShadowDyn.value = this.dyTex.depthTexture; G.uShadowPx.value = 1 / q.shadow; this.shDirty = true; this.dynClear = true;
     this.scopeRT?.dispose(); this.scopeRT = new THREE.WebGLRenderTarget(q.scope, q.scope, { format: THREE.RGBFormat, type: THREE.UnsignedInt101111Type, samples: q.aa ? 4 : 0, resolveDepthBuffer: false, generateMipmaps: false }); this.vm.lens.material.uniforms.tex.value = this.scopeRT.texture;
@@ -56,7 +62,7 @@ export class Renderer {
     const [vol, env, sky] = await Promise.all([loadVolume(map.id), loadEnv(look.env || look.sky), bitmap(`/assets/sky/${look.sky}.webp`), loadSurfaces(mapSurfaces(map), q.tex, q.aniso), loadSoldier(), loadHands()]);
     if (tok !== this.tok) return false; progress(0.55); this.map = map; this.world = world; this.mode = mode; this.look = look; this.vol = vol; applyLook(map.id, vol, env);
     const st = new THREE.Texture(sky); st.colorSpace = THREE.SRGBColorSpace; st.flipY = false; st.generateMipmaps = false; st.minFilter = THREE.LinearFilter; st.wrapS = THREE.RepeatWrapping; st.needsUpdate = true; this.sky = skyMesh(st, look); this.skyTex = st;
-    const { group, labels } = await buildMap(map, world, mode); if (tok !== this.tok) { this.drop(group); return false; } this.group = group; this.labels = labels; this.props = []; group.traverse((o) => { if (o.isInstancedMesh) this.props.push(ownProp(o)); }); group.add(this.sky); this.scene.add(group); this.walls = new Walls(world, group); progress(0.8); await frame();
+    const { group, labels } = await buildMap(map, world, mode); if (tok !== this.tok) { this.drop(group); return false; } this.group = group; this.labels = labels; this.props = []; group.traverse((o) => { if (o.isInstancedMesh && !o.userData.far) this.props.push(ownProp(o)); }); group.add(this.sky); this.scene.add(group); this.walls = new Walls(world, group); progress(0.8); await frame();
     this.fitSun(); this.clouds.map(map, world); this.fx.clear(); this.shDirty = true; this.dynClear = true; this.vm.root.visible = false; await this.warm(); progress(1); this.ready = tok === this.tok; return this.ready;
   }
   drop(g) { g.traverse((o) => { if (o.isInstancedMesh) o.dispose(); if (o.geometry && !o.userData.shared) o.geometry.dispose(); if (o.isSprite) { o.material.map.dispose(); o.material.dispose(); } }); }
@@ -68,9 +74,9 @@ export class Renderer {
   dropTag(p) { if (!p.tag) return; this.scene.remove(p.tag); p.tag.material.map.dispose(); p.tag.material.dispose(); p.tag = null; }
   // compile everything and touch every texture before the loading screen goes away
   async warm() {
-    const ids = [...Object.keys(WEAPONS), ...Object.keys(ITEMS)], list = []; for (const t of [0, 1]) for (let i = 0; i < 5; i++) { const o = this.pool[i + t * 5] ||= new Operator(); o.setTint(t); o.root.visible = true; o.lx = null; o.update({ x: i, y: 0, z: t * 2, yaw: 0, w: ids[(i + t * 5) % ids.length], al: 1 }, 0.016); this.scene.add(o.root); list.push(o); } for (const id of ids) this.vm.set(id, 0, opticFor(id, this.settings.optics).id); this.vm.root.visible = true; this.setDevice({ s: 'planted', x: 0, y: 0, z: 0, left: 40 }); this.syncNades(NADE_IDS.map((_, i) => [-1 - i, i, 0, 1, 0])); this.setArc(new Float32Array(30), 10); this.vm.win.visible = this.vm.lens.visible = true; this.fx.sparks(0, 1, 0, 1, 1); this.fx.chunk(0, 1, 0, 0, 0, 0, 0.1, 0.1, 0.1, 1, 1, 1); this.fx.tracer(_v.set(0, 1, 0), [0, 0, 1], 5, 500); this.fx.decal(0, -5, 0, 0, 1, 0, 0, 0.1); this.fx.update(0.001);
+    const ids = [...Object.keys(WEAPONS), ...Object.keys(ITEMS)], list = []; for (const t of [0, 1]) for (let i = 0; i < 5; i++) { const o = this.pool[i + t * 5] ||= new Operator(); o.setTint(t); o.root.visible = true; o.lx = null; o.update({ x: i, y: 0, z: t * 2, yaw: 0, w: ids[(i + t * 5) % ids.length], al: 1, sk: i === 1 ? SKINS[0].id : null }, 0.016); this.scene.add(o.root); list.push(o); } for (const id of ids) this.vm.set(id, 0, opticFor(id, this.settings.optics).id); this.vm.root.visible = true; this.setDevice({ s: 'planted', x: 0, y: 0, z: 0, left: 40 }); this.syncNades(NADE_IDS.map((_, i) => [-1 - i, i, 0, 1, 0])); this.setArc(new Float32Array(30), 10); this.vm.win.visible = this.vm.lens.visible = true; this.fx.sparks(0, 1, 0, 1, 1); this.fx.chunk(0, 1, 0, 0, 0, 0, 0.1, 0.1, 0.1, 1, 1, 1); this.fx.tracer(_v.set(0, 1, 0), [0, 0, 1], 5, 500); this.fx.decal(0, -5, 0, 0, 1, 0, 0, 0.1); this.fx.update(0.001);
     const all = [], draw = async () => { this.scene.updateMatrixWorld(true); this.scene.traverse((o) => { if (o.frustumCulled) { all.push(o); o.frustumCulled = false; } }); try { await this.gl.compileAsync(this.scene, this.camera); } catch { /* drawn anyway */ } this.frame(true); };
-    this.vm.set('pistol', 0, opticFor('pistol', this.settings.optics).id); await draw(); this.vm.set('rifle', 0, 'x20'); this.vm.set('dmr', 1, 'x30');      // the scanned pistol has a material of its own
+    const own = [['pistol', opticFor('pistol', this.settings.optics).id, null], ['pistol', opticFor('pistol', this.settings.optics).id, SKINS[0].id], ['rifle', 'x20', SKINS[0].id]]; for (const [w, o, s] of own) { this.vm.set(w, 0, o, s); await draw(); } this.vm.set('rifle', 0, 'x20'); this.vm.set('dmr', 1, 'x30');      // the scanned pistol and guns with a finish have materials of their own
     this.scene.updateMatrixWorld(true); this.scene.traverse((o) => { if (o.frustumCulled) { all.push(o); o.frustumCulled = false; } });
     try { await this.gl.compileAsync(this.scene, this.camera); } catch { /* drawn anyway */ } this.shDirty = this.dynClear = true; this.shadows(true); this.scope(0.2); this.frame(true); for (const o of all) o.frustumCulled = true; this.scope(0.2); this.vm.root.visible = false; for (const o of list) this.scene.remove(o.root); this.setDevice(null); this.syncNades([]); this.setArc(null); this.fx.clear(); this.vm.key = ''; this.pipe.skip = 6; this.pipe.scale = this.pipe.full ? this.pipe.scale : 0.8; await frame();
   }
@@ -188,12 +194,17 @@ export class Renderer {
   scope(k) {
     const s = this.vm.scope, c = this.scopeCam, m = this.camera, T = s.R * 1.25 * this.baseTan() / s.mag; c.position.copy(m.position); c.quaternion.copy(m.quaternion); c.fov = Math.atan(T) * 360 / Math.PI; c.aspect = 1; c.updateProjectionMatrix(); c.updateMatrixWorld(true); this.cull(c); this.gl.setRenderTarget(this.scopeRT); this.gl.render(this.scene, c); void k;
   }
-  // furniture and props outside the view are not sent to the graphics chip. no camera: all of them
+  // Furniture and props outside the view are not sent to the graphics chip, and those far away in a light version. no camera: all of them in full
   cull(cam) {
-    if (cam) this.frustum.setFromProjectionMatrix(_m4.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse));
+    let far = Infinity, x = 0, y = 0, z = 0; if (cam) { this.frustum.setFromProjectionMatrix(_m4.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse)); ({ x, y, z } = cam.position); far = (this.Q.near * 0.67 / Math.tan(cam.fov * Math.PI / 360)) ** 2; }      // through a scope things are closer
     for (const p of this.props) {
-      const im = p.im, to = im.instanceMatrix.array; let n = 0, moved = false; for (let i = 0; i < p.balls.length; i++) { if (cam && !this.frustum.intersectsSphere(p.balls[i])) continue; if (p.now[n] !== i) { p.now[n] = i; moved = true; for (let k = 0; k < 16; k++) to[n * 16 + k] = p.all[i * 16 + k]; } n++; }
-      im.count = n; if (moved) im.instanceMatrix.needsUpdate = true;
+      let n = 0, f = 0, moved = false, movedLo = false; const im = p.im, lo = p.lo, all = p.all;
+      for (let i = 0; i < p.balls.length; i++) {
+        const b = p.balls[i]; if (cam && !this.frustum.intersectsSphere(b)) continue; const c = b.center;
+        if (lo && (c.x - x) ** 2 + (c.y - y) ** 2 + (c.z - z) ** 2 > far) { if (p.nowLo[f] !== i) { p.nowLo[f] = i; movedLo = true; const to = lo.instanceMatrix.array; for (let k = 0; k < 16; k++) to[f * 16 + k] = all[i * 16 + k]; } f++; }
+        else { if (p.now[n] !== i) { p.now[n] = i; moved = true; const to = im.instanceMatrix.array; for (let k = 0; k < 16; k++) to[n * 16 + k] = all[i * 16 + k]; } n++; }
+      }
+      im.count = n; if (moved) im.instanceMatrix.needsUpdate = true; if (lo) { lo.count = f; if (movedLo) lo.instanceMatrix.needsUpdate = true; }
     }
   }
   frame(all = false) { this.cull(all ? null : this.camera); this.gl.setRenderTarget(this.pipe.region()); this.gl.render(this.scene, this.camera); this.pipe.finish(); }
