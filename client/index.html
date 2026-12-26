@@ -42,7 +42,7 @@
 <header id="nav">
   <div class="sys"><button data-go="home" aria-label="Home" title="Home"><svg><use href="#i-home"/></svg></button><button data-go="settings" aria-label="Settings" title="Settings"><svg><use href="#i-gear"/></svg></button></div>
   <nav><button data-go="armoury">Loadout</button><button data-go="play">Play</button><button data-go="arenas">Arenas</button><button data-go="controls">Controls</button><button data-go="guide">How to play</button></nav>
-  <span id="server-status">Checking server</span>
+  <span id="server-status">Ready to play</span>
 </header>
 <div id="notice" class="hidden" role="alert"></div>
 <div id="ask" class="hidden" role="region" aria-label="Privacy"><p>To improve the game, visits and clicks on this site are recorded with Microsoft Clarity. Never during matches or in rooms. <a href="/guide" data-go="guide">More</a></p><button class="btn" id="ask-no">No thanks</button><button class="btn" id="ask-yes">OK</button></div>
@@ -146,7 +146,7 @@
 </div></section>
 
 <!-- ───────── queue, loading -->
-<section id="screen-queue" class="screen"><div class="box queue"><h2 id="queue-title">Searching for a match</h2><p id="queue-sub"></p><div class="qbar"><i id="q-bar"></i></div><p id="q-text"></p><button class="btn" id="cancel-queue">Cancel</button></div></section>
+<section id="screen-queue" class="screen"><div class="box queue"><h2 id="queue-title">Searching for a match</h2><p id="queue-sub"></p><div class="qbar"><i id="q-bar"></i></div><p id="q-text"></p><button class="btn" id="cancel-queue">Cancel</button><button class="btn hidden" id="q-bots">Play bots meanwhile</button></div></section>
 <section id="screen-loading" class="screen"><div class="loading"><svg id="load-em"><use href="#i-nightfall"/></svg><div><h2 id="load-map"></h2><p id="load-mode"></p></div><p class="tip" id="load-tip"></p></div><div class="lbar"><i id="load-bar"></i></div></section>
 
 <!-- ───────── HUD -->

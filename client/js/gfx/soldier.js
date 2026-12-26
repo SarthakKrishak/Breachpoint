@@ -4,6 +4,7 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import * as SkeletonUtils from 'three/addons/utils/SkeletonUtils.js';
 import { propMat } from './core.js';
+import { get } from './load.js';
 import { gunMesh } from './guns.js';
 
 const V = () => new THREE.Vector3(), Q = () => new THREE.Quaternion(), A = V(), B = V(), D = V(), E = V(), H = V(), T1 = V(), T2 = V(), T3 = V(), T4 = V(), P1 = V(), P2 = V(), FR = V(), FL = V(), QR = Q(), QL = Q(), q0 = Q(), q1 = Q(), q2 = Q(), q3 = Q(), M = new THREE.Matrix4(), X = new THREE.Vector3(1, 0, 0), Y = new THREE.Vector3(0, 1, 0), Z = new THREE.Vector3(0, 0, 1);
@@ -11,7 +12,7 @@ const TINT = [0xd6c6a4, 0x8ba3c9];
 let asset = null, loading = null;
 
 export function loadSoldier() {
-  return loading ||= new GLTFLoader().loadAsync('/assets/models/soldier.glb').catch((e) => { loading = null; throw e; }).then((g) => {
+  return loading ||= get('/assets/models/soldier.glb').then((b) => new GLTFLoader().parseAsync(b, '')).catch((e) => { loading = null; throw e; }).then((g) => {
     const root = g.scene, box = new THREE.Box3().setFromObject(root), mats = []; let body, visor;
     root.traverse((o) => { if (!o.isSkinnedMesh) return; if (/visor/i.test(o.name)) visor = o; else body = o; for (const k of Object.keys(o.geometry.attributes)) if (/^uv./.test(k)) o.geometry.deleteAttribute(k); const m = o.material; m.map.anisotropy = 4; for (const t of [0, 1]) (mats[t] ||= {})[o === visor ? 'visor' : 'body'] = propMat({ d: m.map, n: m.normalMap }, { tint: TINT[t], metal: 0, rough: o === visor ? 0.2 : 1, nscale: 1.2 }); });
     const [frames, poses] = [simplify(root, body, visor), {}]; for (const c of g.animations) if (c.name !== 'TPose') poses[c.name] = sample(root, c);

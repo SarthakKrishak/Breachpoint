@@ -1,17 +1,20 @@
 {
   "name": "breachpoint",
-  "version": "1.9.0",
+  "version": "1.10.0",
   "description": "Free tactical first-person shooter for the browser",
   "homepage": "https://breachpoint.imaginum.in",
+  "server": "https://breachpoint-r6y9.onrender.com",
   "type": "module",
   "main": "server/index.js",
   "scripts": {
     "start": "node server/index.js",
     "postinstall": "node tools/pack.mjs",
-    "test": "node tools/simtest.js && node tools/simtest.js normal arena && node tools/preptest.js && node tools/rulestest.js && node tools/movetest.js && node tools/prototest.js && node tools/sitetest.js && node tools/fuzztest.js && node tools/bottest.js",
+    "site": "node tools/build_site.mjs",
+    "test": "node tools/simtest.js && node tools/simtest.js normal arena && node tools/preptest.js && node tools/rulestest.js && node tools/movetest.js && node tools/prototest.js && node tools/sitetest.js && node tools/fuzztest.js && node tools/bottest.js && node tools/statictest.mjs files",
     "test:sim": "node tools/simtest.js",
     "perf": "node tools/perf.mjs nightfall medium --vsync=1",
-    "bake": "node tools/bake.mjs --fine"
+    "bake": "node tools/bake.mjs --fine",
+    "test:split": "node tools/statictest.mjs"
   },
   "license": "UNLICENSED",
   "private": true,

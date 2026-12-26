@@ -189,9 +189,10 @@ function linksFor(client) {
 }
 
 // ───────────────────────────── sockets
-// A browser says which site a connection comes from. Only pages of this server may open one, so no other site can play in a visitor's name.
+// A browser says which site a connection comes from. Only pages of this server and of the game's own address (its files can lie on another
+// host, see tools/build_site.mjs) may open one, so no other site can play in a visitor's name.
 const hostOf = (u) => { try { return new URL(u).host; } catch { return ''; } };
-const ownPage = (req) => { const o = req.headers.origin; if (!o) return true; const h = hostOf(o); return !!h && (h === req.headers.host || h === hostOf(publicUrl) || h === hostOf(tunnel.url)); };
+const ownPage = (req) => { const o = req.headers.origin; if (!o) return true; const h = hostOf(o); return !!h && (h === req.headers.host || h === files.site.host || h === hostOf(publicUrl) || h === hostOf(tunnel.url)); };
 // Behind a proxy every socket has the proxy's address, and the proxy names the real one. If it does not, there is nothing to count by.
 const addressOf = (req) => { const h = req.headers; return process.env.RENDER || tunnel.url ? h['cf-connecting-ip'] || (h['x-forwarded-for'] || '').split(',')[0].trim() : req.socket.remoteAddress || ''; };
 const addresses = new Map();
@@ -318,6 +319,8 @@ function beat() {
 // A host usually plays on the same computer: keep the browser from delaying everybody's updates.
 try { os.setPriority(os.constants.priority.PRIORITY_ABOVE_NORMAL); } catch { /* not allowed on this system */ }
 setInterval(pumpQueues, 1000);
+// how many people are here, for those who are in the menu
+let told = 0; setInterval(() => { const n = wss.clients.size; if (n === told) return; told = n; const s = JSON.stringify({ t: 'online', online: n }); for (const ws of wss.clients) if (ws.client && !ws.client.room) send(ws, s); }, 10000);
 // drop connections that vanished without closing
 setInterval(() => { for (const ws of wss.clients) { if (!ws.alive) ws.terminate(); else { ws.alive = false; ws.ping(); } } }, 10000);
 

@@ -15,13 +15,15 @@ const MIME = {
 const PAGES = new Set(['/', '/index.html', '/play', '/room', '/loadout', '/arenas', '/guide', '/settings', '/controls']);      // the menu's screens, all of them the same page
 const SEEN = /\.(css|webp|png|jpg|svg|woff2)$/;
 const PACK = new Set(['.html', '.js', '.css', '.json', '.svg', '.bin', '.glb', '.rgbe', '.md']);     // worth compressing
+export const THREE = ['build/three.module.js', 'build/three.core.js', 'examples/jsm/loaders/GLTFLoader.js', 'examples/jsm/utils/SkeletonUtils.js', 'examples/jsm/utils/BufferGeometryUtils.js', 'examples/jsm/geometries/RoundedBoxGeometry.js'];      // what the game uses of three.js
 const brotli = promisify(zlib.brotliCompress), gzip = promisify(zlib.gzip), Q = zlib.constants.BROTLI_PARAM_QUALITY;
 const hash = (data) => createHash('sha256').update(data).digest('base64url').slice(0, 16);
 const walk = (dir, ok, out = []) => { for (const e of fs.readdirSync(dir, { withFileTypes: true })) { const f = path.join(dir, e.name); if (e.isDirectory()) walk(f, ok, out); else if (ok(f)) out.push(f); } return out; };
 
 export class Files {
-  // site: { home, google, bing }, see site.js. clarity: project number of Microsoft Clarity, for visitor numbers and heatmaps (client/js/usage.js). Without one nothing of it is loaded or allowed.
-  constructor(root, { clarity = '', ...site } = {}) {
+  // site: { home, google, bing }, see site.js. play: the address of the game server, if these files are made for another host (tools/build_site.mjs). clarity: project number of Microsoft Clarity, for visitor numbers and heatmaps (client/js/usage.js). Without one nothing of it is loaded or allowed.
+  constructor(root, { clarity = '', play = '', ...site } = {}) {
+    this.play = play && new URL(play).origin;
     this.site = new Site({ home: JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8')).homepage, ...site });
     this.clarity = /^[a-z0-9]{6,20}$/i.test(clarity) ? clarity : ''; if (clarity && !this.clarity) console.error('[clarity] CLARITY_ID is not a project number, so visitors are not counted');
     this.root = root; this.known = new Map(); this.store = path.join(root, '.packed'); this.at = 0;
@@ -42,8 +44,8 @@ export class Files {
     const map = JSON.stringify({ imports: { three: `${V}/vendor/three/three.module.js`, 'three/addons/': `${V}/vendor/three-addons/`, '/shared/': `${V}/shared/` } });
     // every module is asked for at once; otherwise the browser finds them one import after the other
     const first = [`${V}/vendor/three/three.module.js`, `${V}/vendor/three/three.core.js`, ...code.filter((f) => f.endsWith('.js') && !/[\\/](usage|page)\.js$|[\\/]intel[\\/]/.test(f)).map(url)].map((u) => `<link rel="modulepreload" href="${u}">`).join('');
-    const mark = this.clarity && `<meta name="clarity" content="${this.clarity}">\n`, index = fs.readFileSync(page, 'utf8'), own = (s) => s.replace(/(href|src)="\/(css|js)\//g, `$1="${V}/$2/`), pack = (type, s) => { const body = Buffer.from(s); return { type, body, tag: `"${hash(body)}"`, packed: {} }; };
-    const html = own(this.site.start(index).replace(/<script type="importmap">[^]*?<\/script>/, () => `<meta name="version" content="${this.v}">\n${mark}<script type="importmap">${map}</script>`).replace(/<link rel="modulepreload"[^\n]*/, () => first));
+    const far = this.play && `<meta name="server" content="${this.play}">\n`, mark = this.clarity && `<meta name="clarity" content="${this.clarity}">\n`, index = fs.readFileSync(page, 'utf8'), own = (s) => s.replace(/(href|src)="\/(css|js)\//g, `$1="${V}/$2/`), pack = (type, s) => { const body = Buffer.from(s); return { type, body, tag: `"${hash(body)}"`, packed: {} }; };
+    const html = own(this.site.start(index).replace(/<script type="importmap">[^]*?<\/script>/, () => `<meta name="version" content="${this.v}">\n${far}${mark}<script type="importmap">${map}</script>`).replace(/<link rel="modulepreload"[^\n]*/, () => first));
     // The start page shows its home screen before any script runs. On another screen's address that would only flash up.
     this.docs = new Map(this.site.files(index, this.clarity ? { head: `${mark}<script type="module" src="/js/page.js"></script>\n`, body: `${/<div id="ask"[^]*?<\/div>\n/.exec(index)[0].replace('/guide" data-go="guide', '/about#privacy')}` } : undefined).map(([p, type, s]) => [p, pack(type, own(p === '/about' && this.clarity ? s.replace('<p class="end">', () => /<div id="privacy"[^]*?<\/div>\n/.exec(index)[0].replace(' class="hidden"', '').replace(/h3>/g, 'h2>') + '<p class="end">') : s))]));
     const home = pack(MIME['.html'], html), other = pack(MIME['.html'], html.replace('class="screen active"', 'class="screen"')); for (const p of PAGES) this.docs.set(p, p === '/' || p === '/index.html' ? home : other); this.page = home.body;
@@ -52,9 +54,9 @@ export class Files {
 
   // Nothing but this server's own files may run or load, and no other site may put the game in a frame.
   headers(req) {
-    const host = /^[\w.\-:[\]]+$/.test(req.headers.host || '') ? req.headers.host : 'localhost', C = this.clarity ? ' https://*.clarity.ms' : '', B = C && C + ' https://c.bing.com';
+    const host = /^[\w.\-:[\]]+$/.test(req.headers.host || '') ? req.headers.host : 'localhost', S = this.play ? `${this.play} ${this.play.replace(/^http/, 'ws')}` : `ws://${host} wss://${host}`, C = this.clarity ? ' https://*.clarity.ms' : '', B = C && C + ' https://c.bing.com';
     const h = {
-      'Content-Security-Policy': `default-src 'self'; script-src 'self' ${req.bench || this.policy}${C}; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:${B}; connect-src 'self' blob: ws://${host} wss://${host}${B}; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'`,
+      'Content-Security-Policy': `default-src 'self'; script-src 'self' ${req.bench || this.policy}${C}; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:${B}; connect-src 'self' blob: ${S}${B}; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'`,
       'X-Content-Type-Options': 'nosniff', 'X-Frame-Options': 'DENY', 'Referrer-Policy': 'strict-origin-when-cross-origin', 'Cross-Origin-Opener-Policy': 'same-origin', 'Cross-Origin-Resource-Policy': 'same-origin',
       'Permissions-Policy': 'camera=(), microphone=(), geolocation=(), payment=(), usb=()',
     };
@@ -111,7 +113,7 @@ export class Files {
 
   // Compress everything ahead of time, as small as possible. Returns [files, bytes before, bytes after].
   async pack() {
-    const list = [...walk(path.join(this.root, 'client'), (f) => PACK.has(path.extname(f))), ...walk(path.join(this.root, 'shared'), (f) => f.endsWith('.js')), ...['build/three.module.js', 'build/three.core.js', 'examples/jsm/loaders/GLTFLoader.js', 'examples/jsm/utils/SkeletonUtils.js', 'examples/jsm/utils/BufferGeometryUtils.js', 'examples/jsm/geometries/RoundedBoxGeometry.js'].map((f) => path.join(this.root, 'node_modules/three', f))].filter((f) => fs.existsSync(f) && fs.statSync(f).size > 900);
+    const list = [...walk(path.join(this.root, 'client'), (f) => PACK.has(path.extname(f))), ...walk(path.join(this.root, 'shared'), (f) => f.endsWith('.js')), ...THREE.map((f) => path.join(this.root, 'node_modules/three', f))].filter((f) => fs.existsSync(f) && fs.statSync(f).size > 900);
     fs.mkdirSync(this.store, { recursive: true }); const want = new Set(); let a = 0, b = 0;
     await Promise.all(list.map(async (f) => { const data = fs.readFileSync(f), name = hash(data) + '.br', to = path.join(this.store, name); want.add(name); a += data.length; if (fs.existsSync(to)) { b += fs.statSync(to).size; return; } const out = await brotli(data, { params: { [Q]: 11, [zlib.constants.BROTLI_PARAM_SIZE_HINT]: data.length } }); b += out.length; fs.writeFileSync(to, out); }));
     for (const n of fs.readdirSync(this.store)) if (n.endsWith('.br') && !want.has(n)) fs.unlinkSync(path.join(this.store, n));

@@ -4,7 +4,8 @@ import { MAPS } from '/shared/maps.js';
 import { prepare } from '/shared/tactics.js';
 import { SnapReader, InputWriter } from '/shared/protocol.js';
 
-const VERSION = document.querySelector('meta[name="version"]')?.content || '';      // the code this page was loaded with
+const meta = (n) => document.querySelector(`meta[name="${n}"]`)?.content || '';
+const VERSION = meta('version'), SERVER = meta('server') || location.origin;      // the code this page was loaded with, and where matches run: the page can come from another host (tools/build_site.mjs)
 
 export class LocalConnection {
   constructor(opts, name, arena = null, skins = null) {
@@ -20,13 +21,18 @@ export class LocalConnection {
 export class WsConnection {
   constructor() { this.local = false; this.ws = null; this.onMessage = () => {}; this.onStatus = () => {}; this.onRoom = this.onMatch = this.onDrop = this.onRank = this.onOpen = () => {}; this.matchId = null; this.rtt = 0; }      // rtt: measured by the server
   connect() {
-    if (this.ws && this.ws.readyState < 2) return this.ready; const w = this.ws = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}`); this.ready = new Promise((res, rej) => { w.binaryType = 'arraybuffer'; w.onopen = () => { this.onOpen(); res(); }; w.onerror = () => rej(new Error('connection failed')); });
+    if (this.ws && this.ws.readyState < 2) return this.ready; let open = false; const w = this.ws = new WebSocket(SERVER.replace(/^http/, 'ws')), slow = setTimeout(() => w.close(), 40000); this.ready = new Promise((res, rej) => { w.binaryType = 'arraybuffer'; w.onopen = () => { open = true; clearTimeout(slow); this.onOpen(); res(); }; w.onerror = () => { clearTimeout(slow); rej(new Error('connection failed')); }; });
     w.onmessage = (e) => {
       if (typeof e.data !== 'string') { const s = this.reader?.read(e.data); if (s) this.onMessage(s); return; }
-      let m; try { m = JSON.parse(e.data); } catch { return; } if (m.t === 'pg') { this.rtt = m.r; this.send({ t: 'po', n: m.n }); return; } if (m.t === 'hello') return this.onStatus({ online: m.online }); if (m.t === 'match') { this.reader = new SnapReader(); this.writer = new InputWriter(); return this.onMatch(m); } if (m.t === 'rank') return this.onRank(m); if (m.t.startsWith('party')) return this.onRoom(m); this.onMessage(m);
+      let m; try { m = JSON.parse(e.data); } catch { return; } if (m.t === 'pg') { this.rtt = m.r; this.send({ t: 'po', n: m.n }); return; } if (m.t === 'hello' || m.t === 'online') return this.onStatus({ online: m.online }); if (m.t === 'match') { this.reader = new SnapReader(); this.writer = new InputWriter(); return this.onMatch(m); } if (m.t === 'rank') return this.onRank(m); if (m.t.startsWith('party')) return this.onRoom(m); this.onMessage(m);
     };
-    w.onclose = () => { this.onStatus({ closed: true }); this.matchId = null; this.onMessage({ t: 'disconnected' }); this.onDrop(); }; this.rtt = 0; return this.ready;
+    w.onclose = () => { if (!open || this.ws !== w) return; this.onStatus({ closed: true }); this.matchId = null; this.onMessage({ t: 'disconnected' }); this.onDrop(); }; this.rtt = 0; return this.ready;
   }
+  get live() { return this.ws?.readyState === 1; }
+  // A free server sleeps while nobody plays, and the first call wakes it, which takes up to a minute. So keep calling, as long as go() says so.
+  async reach(go, ms = 150000) { for (const end = performance.now() + ms; ;) { try { await this.connect(); return true; } catch { if (!go() || !navigator.onLine || performance.now() > end) return false; await new Promise((r) => setTimeout(r, 2000)); } } }
+  // Every open connection keeps the server awake. This ends it without anybody taking it for a lost one.
+  rest() { const w = this.ws; if (!w) return; this.ws = this.matchId = null; w.close(); this.onStatus(null); }
   send(msg) { if (this.ws?.readyState !== 1) return; if (msg.t !== 'in') return this.ws.send(JSON.stringify(msg.t === 'rank' ? { ...msg, v: VERSION } : msg)); const t = this.writer.message(msg, performance.now() / 1000); if (t) this.ws.send(t); }
   tick() {}
   // names the match, because the server may already have put this player into the next one

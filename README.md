@@ -19,6 +19,16 @@ Rooms are online: friends can be anywhere. When you play on your own computer, c
 
 To run the game permanently, put it on a server near the players. Invite links use the address the players opened, and no tunnel is needed.
 
+### Website and game server apart (free, the website is always awake)
+
+A free server sleeps when nobody plays, and a visitor would have to wait for it or see an error page. So the website lies somewhere else as plain files, and only online matches use the server. Menu, bots and training always work. The server wakes when somebody looks at the online options, opens an invite link or searches for a match; the game shows that it is starting and offers a match against bots meanwhile. It lets go of the server two minutes after the last online match or room, because every open connection keeps a free server awake and uses up its hours.
+
+- **Website: Cloudflare Pages.** Build `npm run site`, output folder `dist`, environment `NODE_VERSION=24` and, if used, `CLARITY_ID`, `GOOGLE_VERIFY` and `BING_VERIFY` (see below). `tools/build_site.mjs` writes the files and their headers.
+- **Game server: Render** (below). Its address is `server` in `package.json`, the address of the website is `homepage`; the server accepts players from there.
+- **Both have to be made from the same code.** They compare a version made from it, and a page with another one is asked to reload before it can play online. So deploy both together.
+
+The game server can still show the whole website itself, as it does with `npm start`. `node tools/statictest.mjs` tests the split, with a sleeping server.
+
 ### Render (free)
 
 New web service from this repository: region Singapore, build `npm ci --omit=dev`, start `npm start`, instance type Free, environment `NODE_VERSION=24`, health check path `/health`. It sleeps after 15 minutes without players and needs about a minute to wake. A new visitor downloads about 13 MB once for the first map, and a match sends each player about 4 KB per second, which counts towards the monthly bandwidth. The install step also compresses all files, so the small server does not have to.
@@ -82,7 +92,7 @@ node tools/shots.mjs out "dune-.*"          # screenshots of fixed viewpoints
 
 1. Sign in at clarity.microsoft.com and create a project for the website.
 2. Copy the project number (Settings, Overview, or the end of the address: `clarity.microsoft.com/projects/view/<number>`).
-3. Set the environment variable `CLARITY_ID` to it on the server. It is not a secret.
+3. Set the environment variable `CLARITY_ID` to it where the website is made (Cloudflare Pages, and the game server if people open that directly). It is not a secret.
 
 Without `CLARITY_ID` nothing of it is loaded. It only sees the menu and the plain pages (`client/js/usage.js`, `page.js`): it is stopped during matches, so it costs no frame time, and in rooms, because they show other people's names. Visitors are told about it and can switch it off. Clarity's rules say that it should not be used on websites made for people under 18. `node tools/usagetest.mjs` tests all of this.
 
@@ -90,7 +100,7 @@ Without `CLARITY_ID` nothing of it is loaded. It only sees the menu and the plai
 
 `server/site.js` makes everything they read, as finished HTML that needs no script: the head of the start page (title, description, share picture, structured data), the pages `/about`, `/how-to-play`, `/maps` and `/weapons`, and `robots.txt`, `sitemap.xml`, `llms.txt` and the web manifest. Names, numbers and rules come from the game's own data and guide. All crawlers are welcome, including those that collect training data for AI models; to change that, edit the list in `robots.txt` there. The public address is `homepage` in `package.json`.
 
-- **Google:** add the site at [Search Console](https://search.google.com/search-console), then submit `sitemap.xml` there. To prove that it is yours with a meta tag, set `GOOGLE_VERIFY` on the server to the value of its `content`.
+- **Google:** add the site at [Search Console](https://search.google.com/search-console), then submit `sitemap.xml` there. To prove that it is yours with a meta tag, set `GOOGLE_VERIFY` in the same place as `CLARITY_ID` to the value of its `content`.
 - **Bing** (also used by other search engines and assistants): the same at [Webmaster Tools](https://www.bing.com/webmasters) with `BING_VERIFY`. `node tools/indexnow.mjs` reports new or changed pages after a deployment.
 - After changing the texts, set the date `UPDATED` in `server/site.js`. `node tools/sitetest.js` checks every page, link and file, `node tools/site_images.mjs` makes the share picture and the icons again.
 
@@ -98,7 +108,7 @@ Without `CLARITY_ID` nothing of it is loaded. It only sees the menu and the plai
 
 - The server runs the match. Movement is checked for speed, walls, height and time in the air, shots for rate, ammunition and spread, and the connection time that decides how far back a shot may reach is measured by the server.
 - Nobody receives an opponent's health, ammunition or loadout. Positions of all players are sent, because hiding them behind walls would make people pop into view on slow connections. So a manipulated browser could still show opponents through walls.
-- Only pages of this server may open a connection. Connections, messages, rooms and wrong room codes are limited. Limits: `MAX_MATCHES` (24), `MAX_SOCKETS` (300).
+- Only pages of this server and of the game's own address (`homepage` in `package.json`) may open a connection. Connections, messages, rooms and wrong room codes are limited. Limits: `MAX_MATCHES` (24), `MAX_SOCKETS` (300).
 - The page may only run its own scripts (and Clarity's, if `CLARITY_ID` is set) and cannot be put in a frame.
 
 ## Layout

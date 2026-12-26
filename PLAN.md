@@ -246,3 +246,9 @@ Measured first (your laptop, and the live server), then changed only what cost t
 - **Settings, Video** names the graphics chip in use and says how to let the browser use the graphics card. A browser held at 30 pictures a second by its energy saver is told so, too.
 - **Online:** when an update is late, the others keep moving for up to a twentieth of a second instead of stopping and jumping.
 - **Still there, measured on the live server after the update:** a few updates come 0.1 s late when the fighting starts, most likely because the free server has only a tenth of a core. Longer gaps of up to 3 s came from the route between the test laptop and the network edge: a page the edge answers itself (`/cdn-cgi/trace`) stalled at the same moments. Playing through a fight before the first match did not help measurably, so it was left out.
+
+## v1.10 changes: a website that is always awake
+- **The website no longer needs the game server** (`tools/build_site.mjs`, hosted on Cloudflare Pages). The free server sleeps after 15 quiet minutes, and visitors then waited or saw "Bad Gateway". Menu, bots and training now work without it.
+- **The server is only called for online play.** Before, every open menu kept it awake, with a request every 15 seconds and the answers to its probes. Now the game connects when somebody looks at the online options, and disconnects after two minutes without need.
+- **Waiting for the server is shown**, with the choice to play bots meanwhile and a message when it is ready.
+- **Models and light are compressed by the build** and unpacked in the browser, because Cloudflare sends such files as they are.

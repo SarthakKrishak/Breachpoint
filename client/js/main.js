@@ -87,7 +87,7 @@ function lobby() {
   $('mode-note').textContent = opts.kind === 'training' ? 'Practice alone, without rounds or a time limit.' : opts.gameMode === 'arena' ? 'Take a weapon off the table. The last team standing wins the round.' : 'Two sites. The Cinderjacks plant the device, the Gatewards stop them. Walls can be opened and reinforced.';
   const card = (k, name, note, pic) => `<button data-map="${k}" class="${k === sel ? 'on' : ''}" aria-pressed="${k === sel}" style="background-image:url(/assets/ui/${pic}.webp)"><span class="badge"><svg><use href="#i-${k}"/></svg></span><b>${name}</b><small>${note}</small></button>`;
   const key = online + sel; if (lobby.key !== key) { lobby.key = key; $('maps').innerHTML = (online ? card('any', 'Any map', 'Joins the first match with room', opts.mapId + '_s') : '') + MAP_LIST.map((k) => card(k, MAPS[k].name, MAPS[k].desc.split('. ')[0].replace(/\.$/, ''), k)).join(''); }
-  $('go-sum').textContent = `${summary()}${online ? '' : `, ${MAPS[id].name}`}`; $('deploy').textContent = online ? 'Find match' : friends ? 'Create room' : 'Go'; setBg(id); prepare(600);
+  $('go-sum').textContent = `${summary()}${online ? '' : `, ${MAPS[id].name}`}`; $('deploy').textContent = online ? 'Find match' : friends ? 'Create room' : 'Go'; setBg(id); prepare(600); if (online || friends) wake();
 }
 for (const s of $$('[data-opt]')) s.addEventListener('click', (e) => { const b = e.target.closest('button'); if (!b) return; const v = b.dataset.v; opts[s.dataset.opt] = isNaN(+v) ? v : +v; lobby(); });
 $('maps').addEventListener('click', (e) => { const id = e.target.closest('button')?.dataset.map; if (!id) return; if (opts.kind === 'online') opts.online = id; if (id !== 'any') opts.mapId = id; lobby(); });
@@ -176,8 +176,8 @@ function start(conn) {
   if (game) game.destroy(); clearTimeout(prepare.t); $('load-tip').textContent = TIPS[Math.floor(Math.random() * TIPS.length)]; $('load-bar').style.transform = 'scaleX(0)'; audio.unlock(); input.off(); usage?.tell('Match started', { Match: kindOf(conn), Mode: opts.gameMode === 'arena' ? 'Showdown' : 'Breach', Map: conn.local ? opts.mapId : undefined, Bots: conn.local ? opts.botLevel : undefined, Quality: settings.quality });
   game = new Game({ renderer, audio, input, settings, conn, save, onEnd: ended }); game.takePrep = (id, mode) => { const p = prep; prep = null; return p && p.id === id && p.mode === mode ? p : null; }; game.onFail = () => { leave(); notice('Some game files could not be downloaded. Check your connection, then try again.', 0); }; show('loading'); enterFullscreen().then(() => { if (game && !game.ended) input.lock(); }); return game;
 }
-function playBots() { relaunch = playBots; const c = new LocalConnection({ mode: opts.gameMode, mapId: opts.mapId, teamSize: opts.size, botLevel: opts.botLevel, roundTime: opts.roundTime, roundsToWin: opts.roundsToWin, money: !!opts.money, side: opts.side }, settings.name, standing(rank.pts).i, cleanSkins(settings.skins, standing(rank.pts).i)); start(c); c.start(); }
-function train() { relaunch = train; const c = new LocalConnection({ mode: 'training', mapId: opts.mapId, teamSize: opts.targets, targets: opts.targets, drill: opts.drill, botLevel: opts.botLevel, side: 'atk' }, settings.name, standing(rank.pts).i, cleanSkins(settings.skins, standing(rank.pts).i)); start(c); c.start(); }
+function playBots() { relaunch = playBots; tries++; const c = new LocalConnection({ mode: opts.gameMode, mapId: opts.mapId, teamSize: opts.size, botLevel: opts.botLevel, roundTime: opts.roundTime, roundsToWin: opts.roundsToWin, money: !!opts.money, side: opts.side }, settings.name, standing(rank.pts).i, cleanSkins(settings.skins, standing(rank.pts).i)); start(c); c.start(); }
+function train() { relaunch = train; tries++; const c = new LocalConnection({ mode: 'training', mapId: opts.mapId, teamSize: opts.targets, targets: opts.targets, drill: opts.drill, botLevel: opts.botLevel, side: 'atk' }, settings.name, standing(rank.pts).i, cleanSkins(settings.skins, standing(rank.pts).i)); start(c); c.start(); }
 function ended(r) { window.onbeforeunload = null; try { navigator.keyboard?.unlock?.(); } catch { /* unsupported */ } if (r.lost) { leave(); notice('The connection to the server was lost.'); return; } stats.matches++; if (r.win) stats.wins++; if (r.me) { stats.k += r.me.k; stats.d += r.me.d; } put('bp_stats', stats); usage?.tell('Match finished', { Map: game.map?.id, Result: r.win ? 'Won' : 'Not won', Fps: smooth(game) }); showGain(game.conn.local); }
 // points won or lost, on the end screen
 let gain = null;
@@ -191,22 +191,40 @@ let qTimer = 0;
 // Every online match arrives here: from the queue, a room's start button, or the next match of a room while the last one is still on screen.
 ws.onOpen = () => { ws.send({ t: 'rank', token: rank.token }); ws.send({ t: 'skins', s: settings.skins }); };
 ws.onRank = (m) => { Object.assign(rank, { token: m.token, pts: m.pts, n: m.n, w: m.w }); put('bp_rank', rank); if (m.change) { gain = m.change; if (m.left) { gain = null; notice(`You left a ranked match early: ${m.change.d || 'no'} points.`); } else if (game?.ended) showGain(false); } if (!game && current === 'home') home(); if (!game && current === 'arenas') arenas(); };
-ws.onMatch = (m) => { gain = null; clearInterval(qTimer); audio.ui('go'); const g = start(ws); ws.matchId = m.id; g.onMessage(m); };
+ws.onMatch = (m) => { gain = null; queued = false; clearInterval(qTimer); audio.ui('go'); const g = start(ws); ws.matchId = m.id; g.onMessage(m); };
 
 // ───────── private rooms
-const online = async () => { audio.unlock(); try { await ws.connect(); return true; } catch { status({ closed: true }); notice('The server cannot be reached. You can still play against bots.'); return false; } };
+// The game server is only asked when somebody wants to play online, and let go when nobody does: a free one sleeps after 15 quiet minutes
+// and has a limited number of hours a month. Waking takes up to a minute, which this shows. `tries` tells a waiting call that it was given up.
+let tries = 0, waiting = 0, queued = false, needAt = -1e9; const DOWN = 'The server cannot be reached. You can still play against bots.';
+async function online() {
+  audio.unlock(); needAt = performance.now(); const n = ++tries, here = () => n === tries; if (ws.live) return true;
+  ws.onMessage = () => {}; waiting = n; status({ waking: true }); const t0 = performance.now(), slow = setTimeout(() => { if (!here()) return;
+    show('queue'); $('q-bots').classList.remove('hidden'); $('queue-title').textContent = 'Starting the server'; $('queue-sub').textContent = 'It sleeps while nobody plays online. Waking it takes up to a minute.';
+    const tick = () => { const s = (performance.now() - t0) / 1000; $('q-bar').style.transform = `scaleX(${1 - Math.exp(-s / 25)})`; $('q-text').textContent = s < 75 ? `${Math.floor(s)} seconds` : 'This takes longer than usual. Still trying.'; }; clearInterval(qTimer); qTimer = setInterval(tick, 200); tick();
+  }, 900);
+  const ok = await ws.reach(here); clearTimeout(slow); if (waiting === n) waiting = 0; if (!here()) return false; clearInterval(qTimer);
+  needAt = performance.now(); if (!ok) { wake.not = needAt + 30000; status({ closed: true }); if (current === 'queue') show('play'); notice(DOWN); } return ok;
+}
+// Somebody is looking at the online options, or plays bots until the server is there: wake it in the background.
+async function wake(done) {
+  needAt = performance.now(); if (ws.live || wake.on || needAt < (wake.not || 0)) return; wake.on = true; status({ waking: true }); const until = needAt + 150000, ok = await ws.reach(() => performance.now() < until && document.visibilityState === 'visible'); wake.on = false;
+  if (!ok) { if (!waiting) status(null); } else if (wake.tell) notice(game ? 'The server is ready. Leave this match to play online.' : 'The server is ready. You can play online now.', 10); wake.tell = false;
+}
+setInterval(() => { const now = performance.now(); if (waiting || wake.on || queued || room.wanted || (game && !game.conn.local && !game.ended)) needAt = now; else if (now - needAt > 120000) ws.rest(); }, 10000);
+$('q-bots').addEventListener('click', () => { clearInterval(qTimer); wake.tell = true; playBots(); wake(); });
 const roomBg = () => { const m = room.p.opts.mapId; setBg(m === 'any' ? opts.mapId : m); prepare(600); };
 const endButtons = () => { const p = room.p; $('end-home').textContent = p ? 'Back to the room' : 'Main menu'; $('end-again').classList.toggle('hidden', !!p && !room.host); $('end-wait').classList.toggle('hidden', !p || room.host); };
 async function createRoom() { if (await online()) room.create({ gameMode: opts.gameMode, size: opts.size, mapId: opts.mapId, roundTime: opts.roundTime, roundsToWin: opts.roundsToWin, money: !!opts.money, botLevel: opts.botLevel }); }
 async function joinRoom(code) { if (await online()) room.join(code); }
 const room = new Room({ ws, settings, on: {
   change(first) { save(); endButtons(); if (game) return; if (first) show('room'); else if (current === 'room') roomBg(); else if (current === 'home') home(); },
-  closed(why) { endButtons(); const was = game && !game.conn.local; clearInterval(qTimer); if (was) leave(); else if (current === 'room' || current === 'queue') show('play'); notice(why, 12); },
+  closed(why) { queued = false; endButtons(); const was = game && !game.conn.local; clearInterval(qTimer); if (was) leave(); else if (current === 'room' || current === 'queue') show('play'); notice(why, 12); },
   note: notice,
 } });
 // The connection dropped: keep trying for a while, the server holds the place for 20 seconds or until the match ends.
 ws.onDrop = async () => {
-  const code = room.wanted; if (!code || ws.retrying) return; ws.retrying = true; room.p = null; if (!game) show('home');
+  queued = false; const code = room.wanted; if (!code || ws.retrying) { if (!code && !waiting) status(null); return; } ws.retrying = true; room.p = null; if (!game) show('home');
   for (let i = 0; i < 12 && room.wanted === code; i++) { notice('Connection lost. Reconnecting to your room…', 0); await new Promise((r) => setTimeout(r, i ? 2500 : 600)); try { await ws.connect(); $('notice').classList.add('hidden'); room.join(code); ws.retrying = false; return; } catch { /* next try */ } }
   ws.retrying = false; room.forget(); endButtons(); notice('The connection to the room was lost.');
 };
@@ -214,13 +232,14 @@ $('join-form').addEventListener('submit', (e) => { e.preventDefault(); joinRoom(
 $('rm-leave').addEventListener('click', () => { room.leave(); endButtons(); show('play'); });
 $('rm-go').addEventListener('click', () => { audio.unlock(); room.ask(room.p.running ? 'enter' : 'start'); });
 async function findMatch() {
-  relaunch = () => { if (game) { game.destroy(); game = null; } findMatch(); }; audio.unlock(); try { await ws.connect(); } catch { status({ closed: true }); show('play'); notice('The server cannot be reached. You can still play against bots.'); return; }
-  const mode = `${opts.size}v${opts.size}`, t0 = performance.now(); let info = null; show('queue'); $('queue-sub').textContent = summary(); const tick = () => { const s = (performance.now() - t0) / 1000; $('q-bar').style.transform = `scaleX(${Math.min(1, s / 15)})`; $('q-text').textContent = info ? `${info.inQueue} of ${info.need} players. ${info.busy ? 'The server is busy, your match starts as soon as there is room.' : info.fillIn > 0 ? `Bots join in ${info.fillIn} s.` : 'Starting…'}` : 'Joining the queue…'; }; clearInterval(qTimer); qTimer = setInterval(tick, 200); tick();
-  ws.onMessage = (m) => { if (m.t === 'queued') info = m; if (m.t === 'disconnected') { clearInterval(qTimer); show('play'); notice('The connection to the server was lost.'); } }; ws.send({ t: 'queue', mode, map: opts.online, gameMode: opts.gameMode, name: settings.name });
+  relaunch = () => { if (game) { game.destroy(); game = null; } findMatch(); }; if (!await online()) return;
+  const mode = `${opts.size}v${opts.size}`, t0 = performance.now(); let info = null; show('queue'); $('q-bots').classList.add('hidden'); $('queue-title').textContent = 'Searching for a match'; $('queue-sub').textContent = summary(); const tick = () => { const s = (performance.now() - t0) / 1000; $('q-bar').style.transform = `scaleX(${Math.min(1, s / 15)})`; $('q-text').textContent = info ? `${info.inQueue} of ${info.need} players. ${info.busy ? 'The server is busy, your match starts as soon as there is room.' : info.fillIn > 0 ? `Bots join in ${info.fillIn} s.` : 'Starting…'}` : 'Joining the queue…'; }; clearInterval(qTimer); qTimer = setInterval(tick, 200); tick();
+  ws.onMessage = (m) => { if (m.t === 'queued') info = m; if (m.t === 'disconnected') { queued = false; clearInterval(qTimer); show('play'); notice('The connection to the server was lost.'); } }; queued = true; ws.send({ t: 'queue', mode, map: opts.online, gameMode: opts.gameMode, name: settings.name });
 }
-$('cancel-queue').addEventListener('click', () => { clearInterval(qTimer); ws.send({ t: 'cancel' }); ws.onMessage = () => {}; show('play'); });
-function status(s) { const el = $('server-status'); el.className = s.closed ? 'bad' : 'ok'; el.textContent = s.closed ? 'Server offline, bots still work' : `${s.online} online`; }
-ws.onStatus = status; ws.connect().catch(() => status({ closed: true })); setInterval(() => { if (!game && document.visibilityState === 'visible') fetch('/stats').then((r) => r.json()).then(status).catch(() => status({ closed: true })); }, 15000);
+$('cancel-queue').addEventListener('click', () => { tries++; queued = false; clearInterval(qTimer); if (!ws.live && !wake.on) status(null); ws.send({ t: 'cancel' }); ws.onMessage = () => {}; show('play'); });
+// s: null while the server is not needed
+function status(s) { const el = $('server-status'); el.className = !s || s.waking ? '' : s.closed ? 'bad' : 'ok'; el.textContent = !s ? 'Ready to play' : s.waking ? 'Starting the server' : s.closed ? 'Server offline, bots still work' : `${s.online} online`; }
+ws.onStatus = status;
 
 const resume = () => { audio.unlock(); game?.resume(); enterFullscreen(); };
 $('p-resume').addEventListener('click', resume); $('prompt').addEventListener('click', resume); $('p-leave').addEventListener('click', leave); $('end-home').addEventListener('click', leave); $('end-again').addEventListener('click', () => (room.p ? room.ask('start') : relaunch?.())); $('lo-close').addEventListener('click', () => game?.resume());
