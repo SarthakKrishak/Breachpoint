@@ -1,7 +1,7 @@
 // Sculpts the first-person gloves and sleeves: smooth-blended distance fields → surface nets → client/assets/models/hands.bin
 // Hand space (right hand): wrist at the origin, fingers toward -Z, palm toward -Y, thumb on -X. The left hand is a mirror image.
 //   node tools/make_hands.mjs
-import fs from 'node:fs';
+import fs from 'node:fs'; import { createHash } from 'node:crypto';
 const L = Math.hypot, clamp = (x, a, b) => Math.max(a, Math.min(b, x)), smin = (a, b, k) => { const h = Math.max(k - Math.abs(a - b), 0) / k; return Math.min(a, b) - h * h * k * 0.25; };
 const cone = (p, a, b, r0, r1) => { const ax = b[0] - a[0], ay = b[1] - a[1], az = b[2] - a[2], x = p[0] - a[0], y = p[1] - a[1], z = p[2] - a[2], t = clamp((x * ax + y * ay + z * az) / (ax * ax + ay * ay + az * az), 0, 1); return L(x - ax * t, y - ay * t, z - az * t) - (r0 + (r1 - r0) * t); };
 const box = (p, c, h, r) => { const x = Math.abs(p[0] - c[0]) - h[0], y = Math.abs(p[1] - c[1]) - h[1], z = Math.abs(p[2] - c[2]) - h[2]; return L(Math.max(x, 0), Math.max(y, 0), Math.max(z, 0)) + Math.min(0, Math.max(x, y, z)) - r; };
@@ -83,4 +83,5 @@ for (const [k, m] of [...Object.entries(POSES).map(([k, p]) => [k, hand(p)]), ['
   if (nv > 65535) throw new Error('too many vertices'); console.log(k, nv, 'vertices', m.I.length / 3, 'triangles');
 }
 let js = JSON.stringify(out); while (js.length % 4) js += ' '; const len = Buffer.alloc(4); len.writeUInt32LE(js.length);
-fs.writeFileSync(new URL('../client/assets/models/hands.bin', import.meta.url), Buffer.concat([len, Buffer.from(js), ...bufs]));
+const file = Buffer.concat([len, Buffer.from(js), ...bufs]), code = new URL('../client/js/gfx/hands.js', import.meta.url); fs.writeFileSync(new URL('../client/assets/models/hands.bin', import.meta.url), file);
+fs.writeFileSync(code, fs.readFileSync(code, 'utf8').replace(/hands\.bin\?\w+/, 'hands.bin?' + createHash('sha256').update(file).digest('hex').slice(0, 8)));      // a new address, or browsers go on using the hands they have saved

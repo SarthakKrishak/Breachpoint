@@ -6,10 +6,12 @@ import { get } from './load.js';
 const V = () => new THREE.Vector3(), X = V(), Y = V(), Z = V(), E = V(), D = V(), P = V(), M = new THREE.Matrix4();
 const GLOVE = [1.55, 1.46, 1.3];      // worn leather, not the same black as the gun it holds
 const CLOTH = [[0.36, 0.325, 0.255], [0.215, 0.25, 0.32]];             // sleeve colour per team (square roots of linear values)
+// Browsers keep files under /assets/ for a day. The mark after the question mark is made from the content (tools/make_hands.mjs writes it), so new code never gets old hands.
+const FILE = '/assets/models/hands.bin?f93db0a3';
 let data = null, loading = null;
 export const handsReady = () => !!data;
 export function loadHands() {
-  return loading ||= get('/assets/models/hands.bin').catch((e) => { loading = null; throw e; }).then((buf) => {
+  return loading ||= get(FILE).catch((e) => { loading = null; throw e; }).then((buf) => {
     const n = new DataView(buf).getUint32(0, true), h = JSON.parse(new TextDecoder().decode(new Uint8Array(buf, 4, n))), o = 4 + n, d = {};
     for (const [k, m] of Object.entries(h)) {
       const q = new Int16Array(buf, o + m.p, m.nv * 3), nr = new Int8Array(buf, o + m.n, m.nv * 3), c = new Uint8Array(buf, o + m.c, m.nv * 4), ix = new Uint16Array(buf, o + m.i, m.ni);
@@ -34,7 +36,7 @@ export class Arms {
   set team(t) { for (const s of ['R', 'L']) this.side[s].sleeve.geometry = data.sleeve[t]; }
   update(ads) {
     for (const s of ['R', 'L']) {
-      const o = this[s], { hand, sleeve } = this.side[s], r = s === 'R'; hand.geometry = data[o.pose][s];
+      const o = this[s], { hand, sleeve } = this.side[s], r = s === 'R'; hand.geometry = (data[o.pose] || data.grip)[s];
       Z.copy(o.f).normalize().negate(); Y.copy(o.n).negate(); Y.addScaledVector(Z, -Y.dot(Z)).normalize(); X.crossVectors(Y, Z); hand.quaternion.setFromRotationMatrix(M.makeBasis(X, Y, Z)); hand.position.copy(o.p);
       // elbow: bent down and outwards from a shoulder beside the camera
       P.set(r ? 0.19 : -0.17, -0.24 - ads * 0.015, r ? 0.14 : 0.06); D.subVectors(o.p, P); const d = Math.min(0.57, D.length()), h = Math.sqrt(Math.max(0, 0.29 * 0.29 - d * d / 4)); D.normalize(); E.set(r ? 0.42 : -0.6, -1, 0.1); E.addScaledVector(D, -E.dot(D)).normalize();

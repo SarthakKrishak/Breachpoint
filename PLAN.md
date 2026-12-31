@@ -286,3 +286,6 @@ The whole code was read once more. What was wrong, and what the measurements sho
 **v1.11.1**
 - **Leaning works while Q or E is held.** Pressing once is still there under Controls. Settings saved before are switched over once.
 - **Knife:** the hand is a closed fist of its own (`fist` in `tools/make_hands.mjs`) with the handle across the palm. Before, it was the hand that holds a pistol, with a straight trigger finger and a bent wrist.
+
+**v1.11.2**
+- **The game froze when the knife was drawn**, for everybody who had played before: browsers keep files under `/assets/` for a day, so the new code got the old hands, without the fist. The address of `hands.bin` now carries a mark made from its content, and a missing pose falls back to another one. Remember this for every file under `/assets/` that new code depends on: the same address means the old file for up to a day.
