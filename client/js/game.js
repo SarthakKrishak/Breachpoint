@@ -236,7 +236,7 @@ export class Game {
     this.reloadT = Math.max(0, this.reloadT - dt); this.sendT += dt;
     // 64 times a second, whatever the display does: what is left of the interval counts for the next one. Anything that cannot wait goes out at once.
     const q = this.seqs, using = act && I.down('use'), key = q.gadgetSeq + q.stabSeq + q.meleeSeq + q.cookSeq + q.throwSeq + this.slot * 1e4 + (using ? 1e6 : 0) + (adsWant ? 2e6 : 0) + (this.reloadT > 0 ? 4e6 : 0), now = key !== this.sentKey;
-    if (!halted && (this.conn.local || this.sendT >= 1 / 64 || this.shots.length || now)) { this.sentKey = key; this.sendT = Math.min(1 / 64, Math.max(0, this.sendT - 1 / 64)); this.conn.send({ t: 'in', walk, ads: adsWant, shots: this.shots, reload: this.reloadT > 0, interact: using, ...q, view: this.viewTick, slot: this.slot, lean, yaw, pitch, pos: alive ? [me.x, me.y, me.z] : null, h: me.height, tp: this.tp || 0, loadout: this.training ? this.trGun || this.settings.primary || null : this.settings.primary || null, sidearm: this.settings.sidearm || 'pistol' }); this.shots = []; }
+    if (!halted && (this.conn.local || this.sendT >= 1 / 64 || this.shots.length || now)) { this.sentKey = key; this.sendT = Math.min(1 / 64, Math.max(0, this.sendT - 1 / 64)); this.conn.send({ t: 'in', walk, ads: adsWant, shots: this.shots, reload: this.reloadT > 0, interact: using, ...q, view: this.viewTick, slot: this.slot, lean, yaw, pitch, pos: alive ? [me.x, me.y, me.z] : null, h: me.height, tp: this.tp || 0, loadout: this.settings.primary || null, sidearm: this.settings.sidearm || 'pistol' }); this.shots = []; }
     this.conn.tick(raw); this.interpolate();
 
     // camera

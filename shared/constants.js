@@ -228,7 +228,7 @@ export function opticFor(weaponId, prefs = {}) {
   return OPTICS[w.optics.includes(want) ? want : w.optics[0]];
 }
 
-export const PRIMARIES = ['rifle', 'ak', 'bullpup', 'smg', 'pdw', 'shotgun', 'autosg', 'dmr', 'lmg'];
+export const PRIMARIES = ['rifle', 'ak', 'bullpup', 'smg', 'pdw', 'shotgun', 'autosg', 'dmr', 'lmg', 'sniper'];
 export const SIDEARMS = ['pistol', 'heavy', 'revolver'];
 export const ARENA_WEAPONS = ['rifle', 'ak', 'bullpup', 'smg', 'pdw', 'shotgun', 'autosg', 'dmr', 'lmg', 'sniper'];
 

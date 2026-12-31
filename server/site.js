@@ -1,7 +1,7 @@
 // What search engines, AI assistants and link previews read: the head of the start page, four plain pages about the game, and the
 // files crawlers ask for. Most AI crawlers do not run scripts, and Google may have no WebGL, so everything here is finished HTML.
 // Numbers and names come from the game's own data, so these pages cannot disagree with it.
-import { WEAPONS, NADES, OPTICS, PRIMARIES, SIDEARMS, TIMING, BOT_LEVELS, SIDES } from '../shared/constants.js';
+import { WEAPONS, NADES, OPTICS, TIMING, BOT_LEVELS, SIDES } from '../shared/constants.js';
 import { MAPS } from '../shared/maps.js'; import { PRICES, VEST, KIT_TIME } from '../shared/economy.js'; import { ARENAS } from '../shared/ranks.js'; import { BINDS, BIND_GROUPS, keyName } from '../client/js/input.js';
 
 const maps = Object.values(MAPS), guns = Object.values(WEAPONS).filter((w) => w.cal), UPDATED = '2026-12-25';      // change the date with the texts
@@ -45,7 +45,7 @@ const mapPage = () => `<h1>Breachpoint maps</h1>
 <p class="lead">Breachpoint has ${maps.length} maps: ${list(maps.map((m) => m.name))}. Each has two sites, several ways into both of them, and walls you can break. Every map works in Breach and in Showdown, from 1v1 to 5v5.</p>${maps.map((m) => { const [a, b, c, d] = m.bounds; return `
 <section id="${m.id}"><h2>${m.name}</h2><img class="wide" src="/assets/ui/${m.id}.webp" width="1920" height="1080" loading="lazy" alt="${esc(`The Breachpoint map ${m.name}`)}"><p>${esc(m.desc)}</p><p class="dim">${c - a} × ${d - b} metres, sites A and B, ${m.softWalls.length} breakable walls and barricades.</p></section>`; }).join('')}`;
 
-const price = (w) => PRIMARIES.includes(w.id) || SIDEARMS.includes(w.id) ? (PRICES[w.id] ? '$' + PRICES[w.id].toLocaleString('en-US') : 'Free') : 'Showdown and training only';
+const price = (w) => PRICES[w.id] ? '$' + PRICES[w.id].toLocaleString('en-US') : 'Free';
 const table = (L) => `<div class="scroll"><table><thead><tr><th></th><th>Weapon</th><th>Damage</th><th>Rounds per minute</th><th>Magazine</th><th>Price</th><th>Sights</th></tr></thead><tbody>${L.map((w) => `
 <tr id="${w.id}"><td><img src="/assets/ui/${w.id}.webp" width="120" height="47" loading="lazy" alt="${w.name}"></td><th scope="row">${w.name}<small>${cap(low(w.cls))}, ${w.cal}</small></th><td>${w.damage}${w.pellets > 1 ? ` × ${w.pellets}` : ''}</td><td>${w.rpm}</td><td>${w.mag}</td><td>${price(w)}</td><td>${list(w.optics.map((o) => OPTICS[o].name))}</td></tr>`).join('')}</tbody></table></div>`;
 const weapons = () => `<h1>Breachpoint weapons</h1>

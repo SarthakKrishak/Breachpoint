@@ -289,3 +289,6 @@ The whole code was read once more. What was wrong, and what the measurements sho
 
 **v1.11.2**
 - **The game froze when the knife was drawn**, for everybody who had played before: browsers keep files under `/assets/` for a day, so the new code got the old hands, without the fist. The address of `hands.bin` now carries a mark made from its content, and a missing pose falls back to another one. Remember this for every file under `/assets/` that new code depends on: the same address means the old file for up to a day.
+
+**v1.11.3**
+- **The BX-90 sniper is a main weapon like any other.** It was missing from `PRIMARIES`, so choosing it in the Armoury did nothing, "Buy my loadout" never bought it, and Breach without money did not offer it. The price stays 4700 in Breach with money.

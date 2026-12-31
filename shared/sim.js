@@ -221,7 +221,7 @@ export class Sim {
     I.lean = num(inp.lean, 1);
     // without money, weapons can be changed until the round goes live, in training at any time
     const L = p.loadout, open = !this.economy && (this.phase === PHASE.PREP || this.phase === PHASE.WARMUP || this.training);
-    if (!this.arena && inp.loadout !== L.primary && (PRIMARIES.includes(inp.loadout) || (this.training && inp.loadout === 'sniper'))) { L.primary = inp.loadout; if (open) this.giveWeapons(p); }
+    if (!this.arena && inp.loadout !== L.primary && PRIMARIES.includes(inp.loadout)) { L.primary = inp.loadout; if (open) this.giveWeapons(p); }
     if (inp.sidearm !== L.sidearm && SIDEARMS.includes(inp.sidearm)) { L.sidearm = inp.sidearm; if (open) p.weapons[1] = this.fresh(L.sidearm); }
     if (typeof inp.yaw === 'number' && Math.abs(inp.yaw) < 1e5) p.yaw = inp.yaw;
     if (typeof inp.pitch === 'number' && isFinite(inp.pitch)) p.pitch = Math.max(-1.5, Math.min(1.5, inp.pitch));
