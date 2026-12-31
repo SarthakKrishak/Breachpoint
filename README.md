@@ -51,7 +51,7 @@ Every key, mouse button and the wheel can be changed under Controls, in the menu
 | Shift | Walk quietly | G | Breach charge |
 | C / Z | Crouch / prone | 3 | Knife (you run faster with it) |
 | 1 / 2 | Main weapon / sidearm | 4 / 5 / 6 / 7 | Frag / flashbang / smoke / fire |
-| Q / E | Lean (press once or hold, see Controls) | V | Quick strike |
+| Q / E | Lean (hold, or press once: see Controls) | V | Quick strike |
 | Left / right mouse | Fire / aim | X | Fire mode |
 | R | Reload | B | Buy menu, or loadout without money (freeze time only) |
 

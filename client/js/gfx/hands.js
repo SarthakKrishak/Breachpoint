@@ -25,7 +25,7 @@ export function loadHands() {
   });
 }
 
-// R/L: { p wrist position, f finger direction, n palm direction, pose } in camera space
+// R/L: { p wrist position, f finger direction, n palm direction, pose, wrist: 0 … 1 how straight the wrist is kept } in camera space
 export class Arms {
   constructor() {
     this.root = new THREE.Group(); this.side = {};
@@ -38,7 +38,8 @@ export class Arms {
       Z.copy(o.f).normalize().negate(); Y.copy(o.n).negate(); Y.addScaledVector(Z, -Y.dot(Z)).normalize(); X.crossVectors(Y, Z); hand.quaternion.setFromRotationMatrix(M.makeBasis(X, Y, Z)); hand.position.copy(o.p);
       // elbow: bent down and outwards from a shoulder beside the camera
       P.set(r ? 0.19 : -0.17, -0.24 - ads * 0.015, r ? 0.14 : 0.06); D.subVectors(o.p, P); const d = Math.min(0.57, D.length()), h = Math.sqrt(Math.max(0, 0.29 * 0.29 - d * d / 4)); D.normalize(); E.set(r ? 0.42 : -0.6, -1, 0.1); E.addScaledVector(D, -E.dot(D)).normalize();
-      P.addScaledVector(D, d / 2).addScaledVector(E, h); Z.subVectors(P, o.p).normalize(); Y.addScaledVector(Z, -Y.dot(Z)).normalize(); X.crossVectors(Y, Z); sleeve.quaternion.setFromRotationMatrix(M.makeBasis(X, Y, Z)); sleeve.position.copy(o.p);
+      P.addScaledVector(D, d / 2).addScaledVector(E, h); Z.subVectors(P, o.p).normalize(); if (o.wrist) { Z.lerp(D.copy(o.f).normalize().negate(), o.wrist); Z.y = Math.min(Z.y, -0.22); Z.normalize(); }      // the elbow always stays below the hand
+      Y.addScaledVector(Z, -Y.dot(Z)).normalize(); X.crossVectors(Y, Z); sleeve.quaternion.setFromRotationMatrix(M.makeBasis(X, Y, Z)); sleeve.position.copy(o.p);
     }
   }
 }

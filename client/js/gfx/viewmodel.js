@@ -88,7 +88,7 @@ void main() { vec2 n = vC.xy / vC.w * vec2(asp, 1.) / R; vec2 q = n / M; float c
     this.hold.rotation.set(rx, ry, rz, 'YXZ');
     // hands: gun space → camera space
     if (this.arm) { const q = _q.setFromEuler(this.hold.rotation), A = this.arm; A.R.p.copy(Rg).applyQuaternion(q).add(p); A.R.f.copy(Rf).applyQuaternion(q); A.R.n.copy(Rn).applyQuaternion(q); A.L.p.copy(L).applyQuaternion(q).add(p); A.L.f.copy(Lf).applyQuaternion(q); A.L.n.copy(Ln).applyQuaternion(q);
-      if (this.loader.visible) { this.loader.position.copy(A.L.p).addScaledVector(A.L.f, 0.15).addScaledVector(A.L.n, 0.034); this.loader.quaternion.copy(q); } if (this.shell.visible) this.shell.position.copy(A.L.p).addScaledVector(A.L.f, 0.145).addScaledVector(A.L.n, 0.034), this.shell.quaternion.copy(q); A.R.pose = 'grip'; A.L.pose = this.shell.visible || this.loader.visible ? 'pinch' : pistol && !(s.re > 0) ? 'wrap' : 'hold'; A.update(s.ads); }
+      if (this.loader.visible) { this.loader.position.copy(A.L.p).addScaledVector(A.L.f, 0.15).addScaledVector(A.L.n, 0.034); this.loader.quaternion.copy(q); } if (this.shell.visible) this.shell.position.copy(A.L.p).addScaledVector(A.L.f, 0.145).addScaledVector(A.L.n, 0.034), this.shell.quaternion.copy(q); A.R.wrist = A.L.wrist = 0; A.R.pose = 'grip'; A.L.pose = this.shell.visible || this.loader.visible ? 'pinch' : pistol && !(s.re > 0) ? 'wrap' : 'hold'; A.update(s.ads); }
     // optics
     const u = this.lens.material.uniforms, w = this.win.material.uniforms; w.uTan.value.set(st.tan * this.aspect, st.tan); u.ads.value = w.ads.value = a; this.scope.k = U.magnified ? sm(0.3, 0.75, a) : 0;
     if (U.magnified) { _a.set(0, U.axisY, U.eyeZ).applyEuler(this.hold.rotation).add(p); const z = -_a.z * TV; this.scope.cx = _a.x / z; this.scope.cy = _a.y / z; u.off.value.set(this.scope.cx, this.scope.cy).divideScalar(this.scope.R); this.scope.r = U.eyeR / z; }
@@ -102,20 +102,20 @@ void main() { vec2 n = vC.xy / vC.w * vec2(asp, 1.) / R; vec2 q = n / M; float c
     // [time, ease, x, y, z, pitch, yaw, roll] on top of the way it is carried
     const C = [
       [[0, 's', 0, 0, 0, 0, 0, 0], [0.2, 'o', 0.05, 0.055, 0.04, 0.15, -0.5, -0.55], [0.46, 'i', -0.17, 0.0, -0.13, -0.62, 0.75, 0.95], [0.6, 'o', -0.25, -0.045, -0.06, -0.6, 1.0, 1.15], [1, 's', 0, 0, 0, 0, 0, 0]],
-      [[0, 's', 0, 0, 0, 0, 0, 0], [0.22, 'o', -0.23, 0.0, -0.01, -0.45, 1.15, 0.75], [0.48, 'i', -0.02, 0.035, -0.14, -0.72, 0.1, -0.35], [0.62, 'o', 0.07, 0.03, -0.05, -0.5, -0.5, -0.7], [1, 's', 0, 0, 0, 0, 0, 0]],
-      [[0, 's', 0, 0, 0, 0, 0, 0], [0.24, 'o', 0.02, 0.0, 0.1, -0.35, -0.12, -0.1], [0.36, 'i', -0.07, 0.008, -0.17, -0.82, 0.1, 0.32], [0.5, 'o', -0.072, 0.006, -0.155, -0.78, 0.08, 0.36], [1, 's', 0, 0, 0, 0, 0, 0]],
+      [[0, 's', 0, 0, 0, 0, 0, 0], [0.22, 'o', -0.23, 0.0, -0.01, -0.3, 1.15, 0.75], [0.48, 'i', -0.02, 0.035, -0.14, -0.5, 0.1, -0.35], [0.62, 'o', 0.07, 0.03, -0.05, -0.35, -0.5, -0.7], [1, 's', 0, 0, 0, 0, 0, 0]],
+      [[0, 's', 0, 0, 0, 0, 0, 0], [0.24, 'o', 0.02, 0.0, 0.1, -0.3, -0.12, -0.1], [0.36, 'i', -0.07, 0.008, -0.17, -0.7, 0.1, 0.32], [0.5, 'o', -0.072, 0.006, -0.155, -0.66, 0.08, 0.36], [1, 's', 0, 0, 0, 0, 0, 0]],
     ][s.cutK || 0], [x, y, z, a, b, c] = track(k, C), h = s.run * (1 - Math.min(1, s.cut * 5));
-    p.set(0.128 + x + h * 0.012 - s.sx * 0.8 + Math.sin(s.bob) * 0.008 * mv, -0.138 + y - h * 0.03 - sw * 0.26 - s.land + s.air * 0.015 + s.sy * 0.8 + Math.sin(t * 1.5) * 0.0016 - work * 0.2 + (h ? swing * 0.022 * h : -Math.abs(Math.cos(s.bob)) * 0.008 * mv), -0.335 + z + h * swing * 0.05);
-    this.hold.rotation.set(-0.72 + a + s.sy * 0.9 - sw * 1.1 + h * (swing * 0.16 - 0.12) - work * 0.5, 0.42 + b - s.sx * 1.2 - sw * 0.5, 0.3 + c - s.lean * 0.12 - s.sx * 0.8 + sw * 0.6, 'YXZ'); const q = _q.setFromEuler(this.hold.rotation); this.gun.visible = true;
+    p.set(0.13 + x + h * 0.012 - s.sx * 0.8 + Math.sin(s.bob) * 0.008 * mv, -0.112 + y - h * 0.03 - sw * 0.26 - s.land + s.air * 0.015 + s.sy * 0.8 + Math.sin(t * 1.5) * 0.0016 - work * 0.2 + (h ? swing * 0.022 * h : -Math.abs(Math.cos(s.bob)) * 0.008 * mv), -0.335 + z + h * swing * 0.05);
+    this.hold.rotation.set(-0.34 + a + s.sy * 0.9 - sw * 1.1 + h * (swing * 0.16 - 0.12) - work * 0.5, 0.42 + b - s.sx * 1.2 - sw * 0.5, 0.3 + c - s.lean * 0.12 - s.sx * 0.8 + sw * 0.6, 'YXZ'); const q = _q.setFromEuler(this.hold.rotation); this.gun.visible = true;
     if (A) {
-      A.R.p.set(0.03, 0.006, 0.086).applyQuaternion(q).add(p); A.R.f.set(-0.1, -0.12, -1).applyQuaternion(q); A.R.n.set(-1, 0, 0.05).applyQuaternion(q); A.R.pose = 'grip';
-      const g = s.cut > 0 ? Math.sin(k * Math.PI) : 0; A.L.p.set(-0.185 + g * 0.02, -0.225 - h * 0.02 - swing * h * 0.035 - sw * 0.12 - work * 0.1, -0.29 - swing * h * 0.075 + g * 0.05); A.L.f.set(0.42, 0.42, -0.85); A.L.n.set(0.75, -0.45, 0.2); A.L.pose = 'hold'; A.update(0);
+      A.R.p.set(0.028, -0.049, 0.08).applyQuaternion(q).add(p); A.R.f.set(0, 0.407, -0.914).applyQuaternion(q); A.R.n.set(-1, 0, 0).applyQuaternion(q); A.R.pose = 'fist'; A.R.wrist = A.L.wrist = 0.8;      // the handle lies across the palm, the forearm in line with the hand
+      const g = s.cut > 0 ? Math.sin(k * Math.PI) : 0; A.L.p.set(-0.165 + g * 0.02, -0.178 - h * 0.02 - swing * h * 0.035 - sw * 0.12 - work * 0.1, -0.29 - swing * h * 0.075 + g * 0.05); A.L.f.set(0.42, 0.42, -0.85); A.L.n.set(0.75, -0.45, 0.2); A.L.pose = 'fist'; A.update(0);
     }
   }
 
   // Grenades and the device. st.cook: pin pulled and held back; st.plant: planting progress 0 → 1
   item(dt, st, s) {
-    const U = this.U, t = performance.now() / 1000, p = this.hold.position, A = this.arm, dev = this.id === 'device'; s.raw = s.ads = this.scope.k = 0; s.sw = Math.max(0, s.sw - dt); s.nade = Math.max(0, s.nade - dt); s.melee = Math.max(0, s.melee - dt); const sw = sm(0, 0.5, s.sw), mv = Math.min(1, st.speed / 4.6);
+    if (this.arm) this.arm.R.wrist = this.arm.L.wrist = 0; const U = this.U, t = performance.now() / 1000, p = this.hold.position, A = this.arm, dev = this.id === 'device'; s.raw = s.ads = this.scope.k = 0; s.sw = Math.max(0, s.sw - dt); s.nade = Math.max(0, s.nade - dt); s.melee = Math.max(0, s.melee - dt); const sw = sm(0, 0.5, s.sw), mv = Math.min(1, st.speed / 4.6);
     const sk = Math.min(1, dt * 11); s.sx += (Math.max(-60, Math.min(60, st.mdx)) * 0.00075 - s.sx) * sk; s.sy += (Math.max(-60, Math.min(60, st.mdy)) * 0.00075 - s.sy) * sk; s.land *= Math.exp(-7 * dt); s.bob = st.phase || 0; for (const k of PARTS) if (U[k]) { U[k].position.copy(U[k].userData.p); U[k].rotation.set(0, 0, 0); U[k].visible = true; }
     let rx = s.sy * 0.9, ry = -s.sx * 1.2, rz = 0; const sway = V(Math.sin(s.bob) * 0.008 * mv - s.sx * 0.8, -Math.abs(Math.cos(s.bob)) * 0.008 * mv + Math.sin(t * 1.5) * 0.0014 + s.sy * 0.8 - s.land - sw * 0.24, 0), q = _q, put = (o, x, y, z) => o.set(x, y, z).applyQuaternion(q).add(p);
     if (dev) {

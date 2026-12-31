@@ -282,3 +282,7 @@ The whole code was read once more. What was wrong, and what the measurements sho
 - An empty magazine falls to the ground. A gun is pulled up when a wall is right in front of it; shots still leave from the eye, so this is only what it looks like. No sway and no shake were added.
 
 **Guns:** new metal, walnut and glove tones, engraved names and safety marks, a new holographic sight and charging handle. The pictures in the menu are made from them.
+
+**v1.11.1**
+- **Leaning works while Q or E is held.** Pressing once is still there under Controls. Settings saved before are switched over once.
+- **Knife:** the hand is a closed fist of its own (`fist` in `tools/make_hands.mjs`) with the handle across the palm. Before, it was the hand that holds a pistol, with a straight trigger finger and a bent wrist.
