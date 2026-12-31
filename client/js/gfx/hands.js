@@ -4,6 +4,7 @@ import { vmGunMat } from './core.js';
 import { get } from './load.js';
 
 const V = () => new THREE.Vector3(), X = V(), Y = V(), Z = V(), E = V(), D = V(), P = V(), M = new THREE.Matrix4();
+const GLOVE = [1.55, 1.46, 1.3];      // worn leather, not the same black as the gun it holds
 const CLOTH = [[0.36, 0.325, 0.255], [0.215, 0.25, 0.32]];             // sleeve colour per team (square roots of linear values)
 let data = null, loading = null;
 export const handsReady = () => !!data;
@@ -14,7 +15,7 @@ export function loadHands() {
       const q = new Int16Array(buf, o + m.p, m.nv * 3), nr = new Int8Array(buf, o + m.n, m.nv * 3), c = new Uint8Array(buf, o + m.c, m.nv * 4), ix = new Uint16Array(buf, o + m.i, m.ni);
       const make = (s, tint) => {
         const p = new Float32Array(q.length), nn = new Int8Array(nr), cc = new Uint8Array(c), mr = new Uint8Array(m.nv * 2), I = new Uint16Array(ix); for (let i = 0; i < p.length; i++) p[i] = q[i] / 65536;
-        for (let i = 0; i < m.nv; i++) { p[i * 3] *= s; nn[i * 3] *= s; if (tint) for (let a = 0; a < 3; a++) cc[i * 4 + a] = c[i * 4 + a] * tint[a]; mr[i * 2 + 1] = tint ? 238 : c[i * 4 + 3] === 1 ? 175 : 215; }
+        for (let i = 0; i < m.nv; i++) { p[i * 3] *= s; nn[i * 3] *= s; for (let a = 0; a < 3; a++) cc[i * 4 + a] = Math.min(255, c[i * 4 + a] * (tint || GLOVE)[a]); mr[i * 2 + 1] = tint ? 238 : c[i * 4 + 3] === 1 ? 175 : 215; }
         if (s < 0) for (let i = 0; i < I.length; i += 3) { const t = I[i]; I[i] = I[i + 1]; I[i + 1] = t; }
         const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(p, 3)); g.setAttribute('normal', new THREE.BufferAttribute(nn, 3, true)); g.setAttribute('tint', new THREE.BufferAttribute(cc, 4, true)); g.setAttribute('mr', new THREE.BufferAttribute(mr, 2, true)); g.setAttribute('uv', new THREE.BufferAttribute(new Uint8Array(m.nv * 2), 2)); g.setIndex(new THREE.BufferAttribute(I, 1)); return g;
       };

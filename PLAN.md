@@ -252,3 +252,33 @@ Measured first (your laptop, and the live server), then changed only what cost t
 - **The server is only called for online play.** Before, every open menu kept it awake, with a request every 15 seconds and the answers to its probes. Now the game connects when somebody looks at the online options, and disconnects after two minutes without need.
 - **Waiting for the server is shown**, with the choice to play bots meanwhile and a message when it is ready.
 - **Models and light are compressed by the build** and unpacked in the browser, because Cloudflare sends such files as they are.
+
+## v1.11 changes: full audit, weak computers, more real guns
+The whole code was read once more. What was wrong, and what the measurements showed:
+
+**Faults**
+- **Operators held their guns with one hand** since v1.7: a comment had swallowed the line that places the right arm.
+- **The device could be defused through a wall or from the floor above.** Now it takes a clear line and the same floor (`reaches` in `shared/movement.js`); bots walk to where it was planted.
+- **Grenades disappeared** when somebody killed by a grenade dropped one of their own at that moment.
+- **Opening a room a second time in the same browser could end the running match** for everybody, if nobody else was left in it.
+- **Someone removed from a room could come straight back** with the same code. Now they stay out for five minutes.
+- Damage that rounds to nothing no longer counts as a hit, and deaths outside a round no longer count.
+
+**Security**
+- The limit of connections per address could be got round with a made-up `X-Forwarded-For`. Only the address given by Cloudflare is believed, and only where Cloudflare really is in front.
+- "Somebody at this computer" was decided by the name in the request, which anyone can make up. Now the connection itself has to come from this computer.
+
+**Speed**
+- **The first wall that was smashed froze the game for 30 to 40 ms** (more on slow processors): the browser worked out the wave table of a tone at that moment. This now happens on the loading screen, and the 3D panners for sounds are kept in stock instead of being made in the middle of a fight.
+- **Hidden surfaces are no longer lit:** the big shapes of the map are first drawn into the depth buffer only. At Medium this saves a quarter of the graphics time in Nightfall and Breakwater, an eighth in Dune and nothing in Highrise.
+- **Low** also leaves out the small bumps of walls and floors (ribbed metal keeps them). Together 10 to 35 % less graphics time than v1.10.
+- **Firefox and Safari** do not say how long the graphics chip worked, so the resolution fell far too low there. They are now judged by whether pictures come late: 73 % instead of 50 % of the full resolution on the test laptop, at 57 instead of 52 pictures a second.
+- **Processor:** bones are not walked through by the renderer, and shared light values are sent flat. This is only a few percent. On a processor slowed down four times, both versions reach about 55 to 58 pictures a second; the difference is smaller than the noise.
+- **Online:** the controls are sent at an even 64 times a second, and shots, reloads and grenades at once instead of with the next packet.
+
+**Mechanics**
+- Strong rounds go on behind a body, slower and weaker, and a vest takes more out of them (`BODY_PEN`, `VEST_PEN`). Pistol rounds and pellets stay in it.
+- Running straight backwards is slower (84 %), sideways is not.
+- An empty magazine falls to the ground. A gun is pulled up when a wall is right in front of it; shots still leave from the eye, so this is only what it looks like. No sway and no shake were added.
+
+**Guns:** new metal, walnut and glove tones, engraved names and safety marks, a new holographic sight and charging handle. The pictures in the menu are made from them.

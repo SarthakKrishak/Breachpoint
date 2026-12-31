@@ -8,7 +8,7 @@ const VOICE = ['atk', 'def', 'alpha', 'bravo', 'draw', 'plant', 'defuse', 'victo
 const level = (v) => v * v * 0.6;                                       // the slider follows hearing: half way sounds half as loud
 
 export class Audio {
-  constructor(settings) { this.settings = settings; this.ctx = null; this.L = [0, 0, 0]; this.blocked = null; this.last = {}; this.voices = 0; this.foot = 0; }
+  constructor(settings) { this.settings = settings; this.ctx = null; this.L = [0, 0, 0]; this.blocked = null; this.last = {}; this.voices = 0; this.foot = 0; this.spare = []; }
   unlock() {
     if (!this.ctx) {
       const AC = window.AudioContext || window.webkitAudioContext; if (!AC) return; const c = this.ctx = new AC({ latencyHint: 'interactive' }), G = (v) => { const g = c.createGain(); g.gain.value = v; return g; };
@@ -20,12 +20,16 @@ export class Audio {
     }
     if (this.ctx.state === 'suspended') this.ctx.resume(); this.loadSamples();
   }
+  // Behind the loading screen: the first tone of a kind makes the browser work out its wave table (30 ms and more), and a 3D panner takes most
+  // of a millisecond to make. Both are ready before play, and the stock of panners is filled up again by one a frame.
+  prime() { if (!this.ctx) return; if (!this.primed) { this.primed = true; for (const t of ['sine', 'triangle', 'square']) this.ctx.createOscillator().type = t; } for (let i = 0; i < 10; i++) this.stock(); }
+  stock() { if (this.settings.hrtf !== false && this.spare.length < 10) this.spare.push(this.bare('HRTF')); }
   ok() { return this.ctx && this.ctx.state === 'running'; }
   setVolume() { if (!this.master) return; const s = this.settings; this.master.gain.value = level(s.volume); this.say_.gain.value = level(s.voice) * 1.5; this.mus.gain.value = level(s.music) * 1.9; }
   setAmbience(theme) { this.theme = theme; if (this.ctx) this.ambG.gain.setTargetAtTime(theme ? (theme === 'office' ? 0.018 : 0.03) : 0, this.ctx.currentTime, 0.6); }
   setIndoor(on) { if (!this.ctx || this.indoor === on) return; this.indoor = on; const t = this.ctx.currentTime; this.roomG.gain.setTargetAtTime(on ? 0.42 : 0.06, t, 0.25); this.streetG.gain.setTargetAtTime(on ? 0.07 : 0.32, t, 0.25); this.ambF.frequency.setTargetAtTime(on ? 130 : this.theme === 'desert' ? 620 : this.theme === 'port' ? 480 : 340, t, 0.4); }
   listen(x, y, z, yaw) {
-    this.L[0] = x; this.L[1] = y; this.L[2] = z; this.yaw = yaw; if (!this.ctx) return; const l = this.ctx.listener, fx = -Math.sin(yaw), fz = -Math.cos(yaw);
+    this.L[0] = x; this.L[1] = y; this.L[2] = z; this.yaw = yaw; if (!this.ctx) return; this.stock(); const l = this.ctx.listener, fx = -Math.sin(yaw), fz = -Math.cos(yaw);
     if (l.positionX) { l.positionX.value = x; l.positionY.value = y; l.positionZ.value = z; l.forwardX.value = fx; l.forwardY.value = 0; l.forwardZ.value = fz; } else { l.setPosition(x, y, z); l.setOrientation(fx, 0, fz, 0, 1, 0); }
   }
   // blast or flashbang nearby: everything goes dull, ears ring
@@ -43,7 +47,8 @@ export class Audio {
     if (!q || (q.until >= now && P.length < 26)) P.push(q = this.make(k)); q.until = now + 0.1; return q;
   }
   busy(o, end) { if (o.q && end + 0.08 > o.q.until) o.q.until = end + 0.08; }
-  panner(k, q) { const p = this.ctx.createPanner(); p.panningModel = k; p.distanceModel = 'inverse'; p.rolloffFactor = 1.15; q.lp.connect(p); p.connect(q.st); return p; }
+  bare(k) { const p = this.ctx.createPanner(); p.panningModel = k; p.distanceModel = 'inverse'; p.rolloffFactor = 1.15; return p; }
+  panner(k, q) { const p = (k === 'HRTF' && this.spare.pop()) || this.bare(k); q.lp.connect(p); p.connect(q.st); return p; }
   make(k) {
     const c = this.ctx, g = c.createGain(), s = c.createGain(); s.connect(this.send); if (k === 'own') { g.connect(this.bus); g.connect(s); return { g, s }; }
     const lp = c.createBiquadFilter(), st = c.createStereoPanner(), q = { g, s, lp, st }; lp.type = 'lowpass'; lp.Q.value = 0.2; g.channelCount = 1; g.channelCountMode = 'explicit';      // a stereo recording would lean to one side

@@ -10,8 +10,9 @@ import { loft, occlusion, soften } from './bodies.js';
 // finishes: colour, metalness, roughness, grain (0 fine, 1 stippled, 2 brushed, 3 self-lit), and whether a skin covers it
 const F = (c, m, r, k = 0, p = 0) => ({ c, m, r, k, p });
 export const MAT = {
-  alu: F(0x373736, 0.55, 0.46, 0, 1), gunmetal: F(0x3a3a3b, 0.8, 0.4, 0, 1), steel: F(0x34363a, 0.9, 0.42, 2), bright: F(0x9aa0a6, 1, 0.25, 2),
-  polymer: F(0x262625, 0, 0.7, 1, 1), tan: F(0x8a7454, 0, 0.7, 1, 1), od: F(0x4a5036, 0, 0.75, 1, 1), rubber: F(0x0e0e0f, 0, 0.92), wood: F(0x5e3a22, 0, 0.55, 2, 1),
+  // every finish has a tone of its own, or a gun is one black lump: anodised grey, blued and phosphated steel, matt plastic, near-black rubber
+  alu: F(0x54565a, 0.6, 0.42, 0, 1), gunmetal: F(0x4a4d53, 0.85, 0.36, 0, 1), steel: F(0x62656a, 0.92, 0.36, 2), bright: F(0xa8adb2, 1, 0.22, 2),
+  polymer: F(0x2d2c2a, 0, 0.62, 1, 1), tan: F(0x927a56, 0, 0.66, 1, 1), od: F(0x50573a, 0, 0.7, 1, 1), rubber: F(0x121213, 0, 0.9), wood: F(0x74421f, 0, 0.46, 2, 1), mark: F(0xc6c8ca, 0, 0.6), safe: F(0xe6e6e2, 0, 0.6),
   cloth: F(0x4a4b36, 0, 1), brass: F(0xc8a048, 1, 0.3), lensDark: F(0x1a2836, 1, 0.05), tube: F(0x060607, 0.2, 0.6), red: F(0xff2a14, 0, 0.5, 3), fiber: F(0xff6a1a, 0, 0.5, 3),
 };
 
@@ -54,6 +55,23 @@ function P(g, pts, depth, mat, { x = 0, bevel = 0.0022, holes = [], round = 0 } 
   m.position.x = x;
   g.add(m);
   return m;
+}
+// Front profile [(x, y), ...], with openings, extruded along the barrel from z0 to z1: hoods and frames one looks through
+function H(g, pts, z0, z1, mat, holes = [], bevel = 0.001) {
+  const shape = new THREE.Shape(pts.map(([x, y]) => new THREE.Vector2(x, y))); if (LOW) bevel = 0; for (const h of holes) shape.holes.push(new THREE.Path(h.map(([x, y]) => new THREE.Vector2(x, y))));
+  const geo = new THREE.ExtrudeGeometry(shape, { depth: Math.max(0.0005, Math.abs(z1 - z0) - bevel * 2), bevelEnabled: bevel > 0, bevelThickness: bevel, bevelSize: bevel * 0.8, bevelSegments: 2, curveSegments: 6 }); geo.translate(0, 0, Math.min(z0, z1) + bevel); if (LOW) geo.computeVertexNormals(); else soften(geo);
+  const m = new THREE.Mesh(geo, mat); g.add(m); return m;
+}
+// Top profile [(x, z), ...] with a thickness, y = its underside: handles and latches
+function V(g, pts, y, h, mat, bevel = 0.0012) { const m = H(new THREE.Group(), pts.map(([x, z]) => [x, -z]), 0, h, mat, [], bevel); m.rotation.x = -Math.PI / 2; m.position.y = y; g.add(m); return m; }
+// rounded rectangle, r1 above and r2 below
+function arch(w, y0, y1, r1, r2, n = LOW ? 2 : 6) { const h = w / 2, out = []; for (const [cx, cy, r, q] of [[h - r1, y1 - r1, r1, 0], [-h + r1, y1 - r1, r1, 1], [-h + r2, y0 + r2, r2, 2], [h - r2, y0 + r2, r2, 3]]) for (let i = 0; i <= n; i++) { const t = (q + i / n) * Math.PI / 2; out.push([cx + Math.cos(t) * r, cy + Math.sin(t) * r]); } return out; }
+// What the maker engraved: small dots in rows of seven, the way a marking machine does it. side -1 is the left of the gun, z the end nearest the reader's left.
+const DOTS = { A: '7e1111117e', B: '7f49494936', C: '3e41414122', D: '7f4141413e', E: '7f49494941', F: '7f09090901', H: '7f0808087f', I: '00417f4100', K: '7f08142241', L: '7f40404040', M: '7f020c027f', N: '7f0408107f', O: '3e4141413e', P: '7f09090906', R: '7f09192946', S: '4649494931', T: '01017f0101', U: '3f4040403f', V: '1f2040201f', X: '6314081463', 0: '3e5149453e', 1: '00427f4000', 2: '4261514946', 3: '2141454b31', 4: '1814127f10', 5: '2745454539', 6: '3c4a494930', 7: '0171090503', 8: '3649494936', 9: '064949291e', '.': '0060600000', '-': '0808080808' };
+function mark(g, text, half, y, z, h = 0.0042, side = -1, mat = MAT.mark) {
+  if (LOW) return; const d = h / 7, pos = [], x = side * (half + 0.0003), dir = side < 0 ? 1 : -1; let u = 0;
+  for (const ch of text) { const c = DOTS[ch]; if (c) for (let k = 0; k < 5; k++) { const bits = parseInt(c.substr(k * 2, 2), 16); for (let r = 0; r < 7;) { if (!(bits >> r & 1)) { r++; continue; } let e = r; while (e < 7 && bits >> e & 1) e++; const a = z + dir * (u + k) * d, b = a + dir * d * 0.86, t = y + h - r * d, s = y + h - e * d + d * 0.14; pos.push(x, s, a, x, s, b, x, t, b, x, s, a, x, t, b, x, t, a); r = e; } } u += ch === ' ' ? 4 : 6; }
+  const geo = new THREE.BufferGeometry(), n = new Float32Array(pos.length); for (let i = 0; i < n.length; i += 3) n[i] = side; geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); geo.setAttribute('normal', new THREE.BufferAttribute(n, 3)); g.add(new THREE.Mesh(geo, mat));
 }
 // chamfered rectangle profile
 function rr(z0, y0, z1, y1, c = 0.006) {
@@ -113,11 +131,15 @@ function opticBase(g, y, z, len) {
 }
 function holo(g, y, z) {
   opticBase(g, y, z, 0.08);
-  B(g, 0.036, 0.024, 0.075, 0, y + 0.024, z, MAT.alu, 0.004);                    // battery body
-  P(g, [[z + 0.04, y + 0.034], [z - 0.035, y + 0.034], [z - 0.035, y + 0.066], [z - 0.028, y + 0.072], [z + 0.04, y + 0.072]], 0.0045, MAT.alu, { x: -0.019, bevel: 0.001 });
-  P(g, [[z + 0.04, y + 0.034], [z - 0.035, y + 0.034], [z - 0.035, y + 0.066], [z - 0.028, y + 0.072], [z + 0.04, y + 0.072]], 0.0045, MAT.alu, { x: 0.019, bevel: 0.001 });
-  B(g, 0.043, 0.005, 0.07, 0, y + 0.072, z + 0.002, MAT.alu, 0.002);
-  B(g, 0.012, 0.01, 0.014, 0.016, y + 0.024, z + 0.035, MAT.rubber, 0.003);       // buttons
+  T(g, [[z + 0.046, 0.032, y + 0.013, y + 0.031, 0.006, 0.003], [z + 0.036, 0.037, y + 0.011, y + 0.0335, 0.007, 0.003], [z - 0.036, 0.037, y + 0.011, y + 0.0335, 0.005, 0.003]], MAT.alu);      // body with the battery across the front
+  if (!LOW) { const b = C(g, 0.0082, 0.046, 0, y + 0.021, z - 0.034, MAT.gunmetal, 18); b.rotation.set(0, 0, Math.PI / 2); disc(g, -0.0235, y + 0.021, z - 0.034, 0.0066, 0.003, MAT.steel); disc(g, 0.0235, y + 0.021, z - 0.034, 0.0066, 0.003, MAT.steel); }
+  // the hood: a thin frame round the glass, open at the back, with a stronger rim at both ends
+  const out = arch(0.0445, y + 0.0315, y + 0.0755, 0.0085, 0.003), hole = arch(0.0365, y + 0.0345, y + 0.0715, 0.0055, 0.002).reverse(); H(g, out, z - 0.036, z + 0.024, MAT.alu, [hole], 0.0008);
+  const rim = arch(0.0468, y + 0.031, y + 0.0768, 0.0095, 0.003); H(g, rim, z - 0.0385, z - 0.031, MAT.gunmetal, [hole], 0.0012); H(g, rim, z + 0.02, z + 0.0265, MAT.gunmetal, [hole], 0.0012);
+  if (!LOW) {
+    for (const s of [-1, 1]) { for (const dz of [-0.022, 0.012]) { disc(g, s * 0.0226, y + 0.0405, z + dz, 0.0032, 0.0016, MAT.steel); disc(g, s * 0.0228, y + 0.0405, z + dz, 0.0015, 0.0018, MAT.rubber); } B(g, 0.0014, 0.014, 0.022, s * 0.0224, y + 0.057, z - 0.005, MAT.tube, 0.0006); disc(g, s * 0.0186, y + 0.024, z + 0.012, 0.0035, 0.0018, MAT.steel); }      // screws, recesses, windage and elevation
+    for (const s of [-1, 1]) B(g, 0.0095, 0.0085, 0.004, s * 0.0068, y + 0.0215, z + 0.0462, MAT.rubber, 0.0016); B(g, 0.004, 0.012, 0.034, -0.0172, y + 0.0055, z + 0.004, MAT.steel, 0.0015);      // brighter, darker; the throw lever
+  }
   return { axisY: y + 0.052, eyeZ: z + 0.04, eyeR: 0.017, magnified: false, win: { w: 0.034, h: 0.034, y: y + 0.052, z: z - 0.03 } };
 }
 function reddot(g, y, z) {
@@ -125,6 +147,7 @@ function reddot(g, y, z) {
   B(g, 0.024, 0.014, 0.035, 0, y + 0.017, z, MAT.alu, 0.003);
   C(g, 0.0175, 0.036, 0, y + 0.038, z, MAT.alu, 24, 0.0175, true);              // open tube — you look through it
   C(g, 0.0135, 0.0372, 0, y + 0.038, z, MAT.tube, 24, 0.0135, true);
+  if (!LOW) for (const s of [-1, 1]) { const ring = new THREE.Mesh(new THREE.TorusGeometry(0.0162, 0.0024, 8, 28), MAT.gunmetal); ring.position.set(0, y + 0.038, z + s * 0.0182); g.add(ring); } if (!LOW) { const c = C(g, 0.0062, 0.004, 0, y + 0.064, z, MAT.steel, 14); c.rotation.x = 0; disc(g, 0.0268, y + 0.038, z, 0.0052, 0.003, MAT.steel); }      // rims, caps over the screws
   B(g, 0.012, 0.01, 0.012, 0, y + 0.058, z, MAT.alu, 0.002);
   B(g, 0.01, 0.012, 0.012, 0.021, y + 0.038, z, MAT.alu, 0.002);
   return { axisY: y + 0.038, eyeZ: z + 0.019, eyeR: 0.0135, magnified: false , win: { r: 0.0134, y: y + 0.038, z: z - 0.017 } };
@@ -223,7 +246,7 @@ function buildGunInner(id, opticId) {
     return { axisY: frontY + post - 0.0012, eyeZ: rearZ, eyeR: 0.015, magnified: false };
   };
 
-  if (EXTRA[id]) sight = EXTRA[id](g, U, { B, C, P, T, rr, rail, slots, pin, seam, vseam, disc, triggerGroup, grip, stanag, muzzleBrake, mountOptic, opticGroup, iron, MAT, low: LOW });
+  if (EXTRA[id]) sight = EXTRA[id](g, U, { B, C, P, T, H, V, arch, mark, rr, rail, slots, pin, seam, vseam, disc, triggerGroup, grip, stanag, muzzleBrake, mountOptic, opticGroup, iron, MAT, low: LOW });
   else if (id === 'rifle' || id === 'dmr') {
     const dmr = id === 'dmr';
     const furn = dmr ? MAT.tan : MAT.polymer;
@@ -234,7 +257,8 @@ function buildGunInner(id, opticId) {
     B(g, 0.003, 0.018, 0.06, 0.0265, 0.052, -0.035, MAT.rubber, 0.001);                                                                  // ejection port cover
     if (!LOW) { const bolt = new THREE.Group(); bolt.name = 'bolt'; B(bolt, 0.004, 0.014, 0.055, 0.0268, 0.052, -0.035, MAT.bright, 0.001); g.add(bolt); U.bolt = bolt; }
     C(g, 0.008, 0.03, 0.024, 0.058, 0.055, MAT.gunmetal, 12);                                                                           // forward assist
-    B(g, 0.036, 0.008, 0.026, 0, 0.076, 0.098, MAT.gunmetal, 0.002);                                                                    // charging handle
+    V(g, [[-0.0065, 0.085], [0.0065, 0.085], [0.0075, 0.097], [0.021, 0.1005], [0.0225, 0.106], [0.0205, 0.1105], [-0.0205, 0.1105], [-0.0255, 0.1075], [-0.0265, 0.1], [-0.0225, 0.0965], [-0.0075, 0.097]], 0.0715, 0.0072, MAT.gunmetal); if (!LOW) { B(g, 0.009, 0.0085, 0.0115, -0.0215, 0.0752, 0.1035, MAT.steel, 0.0014); for (let k = 0; k < 4; k++) B(g, 0.0092, 0.0014, 0.0012, -0.0215, 0.0798, 0.0995 + k * 0.0027, MAT.rubber, 0); }      // charging handle with its latch
+    mark(g, dmr ? 'BREACHPOINT DMR-4' : 'BREACHPOINT AR-7', 0.02575, 0.037, -0.076, 0.0072); mark(g, 'BREACHPOINT', 0.0251, 0.0085, -0.1235, 0.0036); mark(g, dmr ? 'MODEL DMR-4' : 'MODEL AR-7', 0.0251, 0.0025, -0.1235, 0.003); mark(g, dmr ? 'CAL. 7.62 MM' : 'CAL. 5.56 MM', 0.0251, -0.0022, -0.1235, 0.003); mark(g, dmr ? 'DM 04-2217' : 'AR 07-1127', 0.0251, -0.0245, -0.123, 0.0034); mark(g, 'SAFE', 0.0251, 0.0225, 0.036, 0.0026, -1, MAT.safe); mark(g, 'SEMI', 0.0251, 0.0035, 0.021, 0.0026, -1, MAT.safe); if (!dmr) mark(g, 'AUTO', 0.0251, 0.0118, 0.0575, 0.0026, -1, MAT.safe);
     rail(g, 0.078, -0.14, 0.085);
     triggerGroup(g); arControls(g);
     grip(g, 0.038, -0.008, furn); if (!LOW) { for (let k = 0; k < (dmr ? 4 : 3); k++) pin(g, 0.018, -0.16 - k * 0.1, 0.0325, 0.0028, MAT.steel); seam(g, 0.064, 0.0725, -0.152, hgEnd + 0.008, 0.0012); disc(g, 0, 0.012, 0.29, 0.007, 0.0475, MAT.steel); disc(g, 0, 0.012, 0.29, 0.0045, 0.049, MAT.rubber); B(g, 0.012, 0.007, 0.05, 0, dmr ? 0.02 : 0.024, 0.19, MAT.polymer, 0.002); }
@@ -265,7 +289,7 @@ function buildGunInner(id, opticId) {
   } else if (id === 'smg') {
     T(g, [[0.074, 0.047, 0.0, 0.07, 0.017, 0.003], [0.055, 0.052, 0.0, 0.0735, 0.019, 0.003], [-0.205, 0.052, 0.0, 0.0735, 0.019, 0.003]], MAT.alu);
     P(g, [[0.075, 0.0], [-0.08, 0.0], [-0.08, -0.022], [0.075, -0.022]], 0.048, MAT.polymer, { bevel: 0.004 });
-    rail(g, 0.072, -0.2, 0.07);
+    rail(g, 0.072, -0.2, 0.07); mark(g, 'VX-9 COMPACT', 0.026, 0.03, -0.062, 0.0064); mark(g, 'CAL. 9 MM', 0.026, 0.0215, -0.062, 0.0044);
     triggerGroup(g, 0, -0.022); if (!LOW) { seam(g, 0.052, 0.0, 0.07, -0.2); B(g, 0.003, 0.018, 0.055, 0.0265, 0.044, -0.065, MAT.rubber, 0.001); const bolt = new THREE.Group(); bolt.name = 'bolt'; B(bolt, 0.004, 0.013, 0.05, 0.0268, 0.044, -0.065, MAT.bright, 0.001); g.add(bolt); U.bolt = bolt; B(g, 0.0535, 0.0055, 0.11, 0, 0.0555, -0.13, MAT.rubber, 0.001); B(g, 0.014, 0.009, 0.011, -0.032, 0.0555, -0.165, MAT.steel, 0.003); for (const z of [0.055, -0.185]) pin(g, 0.012, z, 0.026, 0.0036); pin(g, -0.011, -0.004, 0.024, 0.0024); pin(g, -0.011, 0.055, 0.024, 0.0034); for (const s of [-1, 1]) { disc(g, s * 0.0248, -0.009, 0.03, 0.006, 0.003, MAT.steel); B(g, 0.003, 0.006, 0.019, s * 0.0266, -0.007, 0.038, MAT.steel, 0.001, -0.3); } B(g, 0.0505, 0.006, 0.058, 0, -0.0225, -0.069, MAT.polymer, 0.002); C(g, 0.013, 0.012, 0, 0.055, 0.078, MAT.gunmetal, 14); C(g, 0.013, 0.012, 0, 0.012, 0.078, MAT.gunmetal, 14); }
     grip(g, 0.038, -0.022, MAT.polymer, 0.105);
     T(g, [[-0.203, 0.055, 0.004, 0.073, 0.019, 0.02], [-0.216, 0.058, 0.0, 0.0745, 0.02, 0.022], [-0.318, 0.058, 0.0, 0.0745, 0.02, 0.022], [-0.332, 0.05, 0.007, 0.07, 0.018, 0.018]], MAT.polymer);
@@ -303,7 +327,7 @@ function buildGunInner(id, opticId) {
   } else if (id === 'lmg') {
     T(g, [[0.104, 0.062, -0.016, 0.07, 0.014, 0.008], [0.09, 0.0735, -0.02, 0.078, 0.012, 0.008], [-0.222, 0.0735, -0.02, 0.078, 0.008, 0.008]], MAT.gunmetal);
     T(g, [[0.088, 0.05, 0.066, 0.09, 0.012, 0.003], [0.066, 0.066, 0.066, 0.104, 0.016, 0.003], [-0.11, 0.071, 0.066, 0.106, 0.014, 0.003], [-0.175, 0.071, 0.066, 0.104, 0.014, 0.003], [-0.2, 0.058, 0.066, 0.094, 0.012, 0.003]], MAT.gunmetal); if (!LOW) { for (const s of [-1, 1]) { T(g, [[0.03, 0.004, 0.076, 0.094, 0.002, 0.002], [-0.09, 0.004, 0.076, 0.094, 0.002, 0.002]], MAT.gunmetal, s * 0.0352); B(g, 0.007, 0.014, 0.022, s * 0.034, 0.082, 0.062, MAT.steel, 0.002); } C(g, 0.005, 0.076, 0, 0.078, -0.2, MAT.steel, 12).rotation.set(0, 0, Math.PI / 2); for (const s of [-1, 1]) B(g, 0.0024, 0.006, 0.28, s * 0.0316, 0.012, -0.06, MAT.gunmetal, 0.001); }                                                                             // feed cover
-    rail(g, 0.106, -0.18, 0.05);
+    rail(g, 0.106, -0.18, 0.05); mark(g, 'HL-60', 0.0368, 0.046, -0.02, 0.0085); mark(g, 'CAL. 7.62 MM', 0.0368, 0.037, -0.02, 0.005);
     triggerGroup(g, 0, -0.02); if (!LOW) { seam(g, 0.0735, 0.066, 0.07, -0.218); for (const [y, z] of [[0.0, 0.075], [0.0, -0.02], [0.0, -0.2], [0.06, 0.082], [0.06, -0.2]]) pin(g, y, z, 0.0375, 0.004); B(g, 0.004, 0.03, 0.09, -0.0385, 0.055, -0.08, MAT.rubber, 0.002); for (let k = 0; k < 6; k++) { const c = C(g, 0.0046, 0.04, -0.042 - k * 0.0015, 0.062 - k * 0.0105, -0.08, MAT.brass, 8); c.rotation.set(0, 0, 0); c.rotation.x = Math.PI / 2; } B(g, 0.0765, 0.01, 0.16, 0, 0.025, 0.005, MAT.gunmetal, 0.002); B(g, 0.02, 0.012, 0.014, 0.046, 0.055, 0.02, MAT.steel, 0.003); B(g, 0.077, 0.006, 0.012, 0, 0.098, 0.05, MAT.steel, 0.002); disc(g, -0.039, 0.0, 0.035, 0.008, 0.004, MAT.steel); B(g, 0.004, 0.007, 0.024, -0.0415, 0.003, 0.045, MAT.steel, 0.001, -0.3); }
     grip(g, 0.045, -0.02, MAT.polymer, 0.11);
     T(g, [[-0.222, 0.056, -0.002, 0.08, 0.02, 0.022], [-0.24, 0.0625, -0.006, 0.083, 0.022, 0.026], [-0.41, 0.0625, -0.006, 0.083, 0.022, 0.026], [-0.43, 0.055, 0.002, 0.078, 0.02, 0.022]], MAT.polymer); if (!LOW) for (let k = 0; k < 3; k++) for (const s of [-1, 1]) { B(g, 0.0016, 0.012, 0.036, s * 0.0309, 0.046, -0.265 - k * 0.055, MAT.tube, 0.0008); B(g, 0.0022, 0.0036, 0.15, s * 0.0308, 0.028 - k * 0.007, -0.325, MAT.polymer, 0.001); }

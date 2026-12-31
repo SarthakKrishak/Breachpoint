@@ -82,7 +82,7 @@ npm test                                    # bot matches on every map, rules, m
 node tools/peektest.mjs http://localhost:3000/   # leaning in Chrome, press once and hold, server must be running
 node tools/simtest.js elite arena           # another bot level or mode
 node tools/nettest.js 4 2v2                 # online test, server must be running
-node tools/perf.mjs dune medium --vsync=1   # frame times of a real 5v5 in Chrome, server must be running
+node tools/perf.mjs dune medium --vsync=1   # frame times of a real 5v5 in Chrome, server must be running. --cpu=4: slower processor, --timer=0: like Firefox and Safari
 node tools/shots.mjs out "dune-.*"          # screenshots of fixed viewpoints
 ```
 
@@ -108,7 +108,7 @@ Without `CLARITY_ID` nothing of it is loaded. It only sees the menu and the plai
 
 - The server runs the match. Movement is checked for speed, walls, height and time in the air, shots for rate, ammunition and spread, and the connection time that decides how far back a shot may reach is measured by the server.
 - Nobody receives an opponent's health, ammunition or loadout. Positions of all players are sent, because hiding them behind walls would make people pop into view on slow connections. So a manipulated browser could still show opponents through walls.
-- Only pages of this server and of the game's own address (`homepage` in `package.json`) may open a connection. Connections, messages, rooms and wrong room codes are limited. Limits: `MAX_MATCHES` (24), `MAX_SOCKETS` (300).
+- Only pages of this server and of the game's own address (`homepage` in `package.json`) may open a connection. Connections, messages, rooms and wrong room codes are limited, by the address of the connection, not by one the browser claims. Limits: `MAX_MATCHES` (24), `MAX_SOCKETS` (300).
 - The page may only run its own scripts (and Clarity's, if `CLARITY_ID` is set) and cannot be put in a frame.
 
 ## Layout

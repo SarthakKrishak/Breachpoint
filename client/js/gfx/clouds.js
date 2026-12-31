@@ -34,7 +34,7 @@ export class Clouds {
     G.uSmokeN.value = L.length; const sig = L.map((o) => o.x + ',' + o.f.toFixed(1) + ',' + o.k.toFixed(2)).join(); if (sig === this.sig) return; const now = performance.now(); if (now - this.at < 40 && L.length) return; this.at = now; this.sig = sig;
     const d = this.tex.image.data; d.fill(0); L.forEach((o, i) => {
       const own = SMOKE.levels, up = this.ny; for (let n = 0; n < o.cells.length; n++) { const c = o.cells[n], v = Math.min(1, (o.f - o.ways[n]) / 0.9) * o.k; if (v <= 0) continue; const k = Math.floor(c / (this.nx * own)), r = c - k * this.nx * own, j = Math.floor(r / this.nx), q = (k * up + j) * this.nx + r - j * this.nx; d[q] = Math.max(d[q], v * 255); }
-      G.uSmokeLo.value[i].set(o.min[0] - 0.5, o.min[1] - 0.1, o.min[2] - 0.5); G.uSmokeHi.value[i].set(o.max[0] + 0.5, o.max[1] + 0.5, o.max[2] + 0.5);
+      G.uSmokeLo.value.set([o.min[0] - 0.5, o.min[1] - 0.1, o.min[2] - 0.5], i * 3); G.uSmokeHi.value.set([o.max[0] + 0.5, o.max[1] + 0.5, o.max[2] + 0.5], i * 3);
     }); this.tex.needsUpdate = true;
   }
 

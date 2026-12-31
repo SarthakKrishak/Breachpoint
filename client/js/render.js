@@ -1,6 +1,6 @@
 // Renderer: owns the scene, cameras and frame loop pieces. See gfx/ for the parts.
 import * as THREE from 'three';
-import { G, LIGHT_GLSL, worldU, loadSurfaces, loadEnv, loadVolume, applyLook, lightAt, bitmap, setMacro, gunMat } from './gfx/core.js';
+import { G, LIGHT_GLSL, worldU, loadSurfaces, loadEnv, loadVolume, applyLook, lightAt, bitmap, setMacro, setRelief, gunMat } from './gfx/core.js';
 import { LOOK } from './gfx/surfaces.js';
 import { buildMap, mapSurfaces, skyMesh } from './gfx/scene.js';
 import { Walls } from './gfx/walls.js';
@@ -18,7 +18,7 @@ import { SKINS } from '/shared/skins.js';
 import { Display, mmss } from './gfx/display.js';
 
 const QUALITY = {
-  low: { px: 0.8, min: 0.45, aa: 0, tex: 256, aniso: 2, shadow: 2048, dyn: 512, bloom: false, macro: false, fx: 0.6, scope: 448, sharp: 0.45, near: 7 },
+  low: { px: 0.8, min: 0.45, aa: 0, tex: 256, aniso: 2, shadow: 2048, dyn: 512, bloom: false, macro: false, relief: false, fx: 0.6, scope: 448, sharp: 0.45, near: 7 },
   medium: { px: 1, min: 0.5, aa: 2, tex: 512, aniso: 2, shadow: 2048, dyn: 1024, bloom: true, macro: true, fx: 0.85, scope: 640, sharp: 0.3, near: 10 },
   high: { px: 1.5, min: 0.65, aa: 4, tex: 1024, aniso: 8, shadow: 4096, dyn: 1024, bloom: true, macro: true, fx: 1, scope: 896, sharp: 0.2, near: 18 },
 };
@@ -45,11 +45,11 @@ export class Renderer {
   get Q() { return QUALITY[this.settings.quality] || QUALITY.medium; }
 
   applyQuality() {
-    const q = this.Q; setMacro(q.macro); this.pipe.goal = this.settings.targetFps || 0; this.pipe.target = this.pipe.goal || this.pipe.hz; this.pipe.lite = this.pipe.short = this.pipe.mean = 0; this.pipe.auto = this.settings.dynRes !== false; this.pipe.min = q.min; this.pipe.full = 0; this.pipe.scale = 0.8; this.pipe.u.sharp.value = q.sharp; if (!q.bloom) this.pipe.u.bloom.value = 0; else this.pipe.u.bloom.value = 0.07;
+    const q = this.Q; setMacro(q.macro); setRelief(q.relief !== false); this.pipe.goal = this.settings.targetFps || 0; this.pipe.target = this.pipe.goal || this.pipe.hz; this.pipe.lite = this.pipe.short = this.pipe.mean = 0; this.pipe.win = null; this.pipe.auto = this.settings.dynRes !== false; this.pipe.min = q.min; this.pipe.full = 0; this.pipe.scale = 0.8; this.pipe.u.sharp.value = q.sharp; if (!q.bloom) this.pipe.u.bloom.value = 0; else this.pipe.u.bloom.value = 0.07;
     this.shTex?.dispose(); this.dyTex?.dispose(); const mk = (n) => { const d = new THREE.DepthTexture(n, n, THREE.UnsignedIntType); d.compareFunction = THREE.LessEqualCompare; d.minFilter = d.magFilter = THREE.LinearFilter; const t = new THREE.WebGLRenderTarget(n, n, { depthTexture: d, generateMipmaps: false, format: THREE.RedFormat }); this.gl.setRenderTarget(t); this.gl.clear(); return t; };
     this.shTex = mk(q.shadow); this.dyTex = mk(q.dyn); G.uShadowMap.value = this.shTex.depthTexture; G.uShadowDyn.value = this.dyTex.depthTexture; G.uShadowPx.value = 1 / q.shadow; this.shDirty = true; this.dynClear = true;
     this.scopeRT?.dispose(); this.scopeRT = new THREE.WebGLRenderTarget(q.scope, q.scope, { format: THREE.RGBFormat, type: THREE.UnsignedInt101111Type, samples: q.aa ? 4 : 0, resolveDepthBuffer: false, generateMipmaps: false }); this.vm.lens.material.uniforms.tex.value = this.scopeRT.texture;
-    this.resize(); if (this.map && this.texSize !== q.tex) { this.texSize = q.tex; loadSurfaces(mapSurfaces(this.map), q.tex, q.aniso); }
+    this.resize(); const map = this.coming || this.map; if (map && this.texSize !== q.tex) { this.texSize = q.tex; loadSurfaces(mapSurfaces(map), q.tex, q.aniso); }
   }
   resize() { const w = Math.max(16, window.innerWidth), h = Math.max(16, window.innerHeight), q = this.Q, d = Math.min(window.devicePixelRatio || 1, 2); this.gl.setSize(Math.round(w * Math.min(d, Math.max(1, q.px))), Math.round(h * Math.min(d, Math.max(1, q.px))), false); this.pipe.setup(w, h, { max: Math.min(d, q.px), samples: q.aa, bloom: q.bloom }); this.redraw = true; this.aspect = w / h; this.camera.aspect = w / h; this.vm.resize(w / h); }
 
@@ -58,7 +58,7 @@ export class Renderer {
 
   // ───────── map
   async loadMap(map, world, mode = 'normal', progress = () => {}) {
-    const tok = this.tok = (this.tok || 0) + 1, q = this.Q; this.ready = false; this.unload(); const look = LOOK[map.id]; progress(0.05); this.texSize = q.tex;
+    const tok = this.tok = (this.tok || 0) + 1, q = this.Q; this.ready = false; this.coming = map; this.unload(); const look = LOOK[map.id]; progress(0.05); this.texSize = q.tex;
     const [vol, env, sky] = await Promise.all([loadVolume(map.id), loadEnv(look.env || look.sky), bitmap(`/assets/sky/${look.sky}.webp`), loadSurfaces(mapSurfaces(map), q.tex, q.aniso), loadSoldier(), loadHands()]);
     if (tok !== this.tok) return false; progress(0.55); this.map = map; this.world = world; this.mode = mode; this.look = look; this.vol = vol; applyLook(map.id, vol, env);
     const st = new THREE.Texture(sky); st.colorSpace = THREE.SRGBColorSpace; st.flipY = false; st.generateMipmaps = false; st.minFilter = THREE.LinearFilter; st.wrapS = THREE.RepeatWrapping; st.needsUpdate = true; this.sky = skyMesh(st, look); this.skyTex = st;
@@ -107,6 +107,7 @@ export class Renderer {
 
   // ───────── effects
   muzzleFlash(p, big = 1, own = false) { const f = this.fx, k = own ? 0.55 : 1; f.part(2, p.x, p.y, p.z, 0, 0, 0, 0.32 * big * k, 0.22 * big * k, 0.045, 0, 0, 13, 7.5, 3, 1); f.part(3, p.x, p.y, p.z, 0, 0, 0, 0.7 * big * k, 0.5 * big * k, 0.05, 0, 0, 3, 1.5, 0.5, 1); if (Math.random() < 0.55) f.smoke(p.x, p.y, p.z, 0xb8b4ac, 0.35 * big * k, 0.7, 0.16, (Math.random() - 0.5) * 0.4, 0.35, (Math.random() - 0.5) * 0.4); f.light(p.x, p.y + 0.05, p.z, 5 * big, 2.9 * big, 1.2 * big, 0.055); }
+  magazine(p, floor, small) { this.fx.chunk(p[0], p[1], p[2], (Math.random() - 0.5) * 0.5, -0.4, (Math.random() - 0.5) * 0.5, small ? 0.018 : 0.025, small ? 0.03 : 0.062, small ? 0.105 : 0.165, 0.05, 0.05, 0.052, 0, floor, 14); }
   casing(p, yaw, shell) { const r = [Math.cos(yaw), -Math.sin(yaw)], s = 1.6 + Math.random() * 0.8; this.fx.chunk(p.x, p.y, p.z, r[0] * s + (Math.random() - 0.5) * 0.4, 1.2 + Math.random() * 0.7, r[1] * s + (Math.random() - 0.5) * 0.4, shell ? 0.011 : 0.005, shell ? 0.011 : 0.005, shell ? 0.036 : 0.021, shell ? 0.4 : 0.72, shell ? 0.03 : 0.48, shell ? 0.02 : 0.13, shell ? 0 : 1, 0, 8); }
   // kind: 1 flesh, 2 world, 3 panel, 4/5 exit side
   impact(x, y, z, n, kind, pid = -1, mat = null) {

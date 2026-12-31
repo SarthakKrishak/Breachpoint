@@ -1,11 +1,11 @@
 // Authoritative match simulation. Runs in the browser (vs bots) and on the server (online).
 import {
   DT, PLAYER, PHASE, isFrozen, TIMING, LIMITS, WEAPONS, PRIMARIES, SIDEARMS, ARENA_WEAPONS, PANEL, BREACH, DEVICE, MELEE, BOT_NAMES,
-  ZONES, MAT_PEN, PEN_DEFAULT, NADES, NADE_SLOTS, NADE_IDS, SLOTS, KNIFE, ITEMS, held, spreadOffset, shotSpread,
+  ZONES, BODY_PEN, VEST_PEN, MAT_PEN, PEN_DEFAULT, NADES, NADE_SLOTS, NADE_IDS, SLOTS, KNIFE, ITEMS, held, spreadOffset, shotSpread,
 } from './constants.js';
 import { MAPS } from './maps.js';
 import { World, raySphere, forward, rightVec, wrapAngle } from './physics.js';
-import { stepMovement, eyePos, stanceFromHeight } from './movement.js';
+import { stepMovement, eyePos, reaches, stanceFromHeight } from './movement.js';
 import { NavGrid } from './nav.js';
 import { BotBrain } from './bot.js';
 import { nadeLaunch, stepNade } from './nade.js';
@@ -752,14 +752,16 @@ export class Sim {
     for (let iter = 0; iter < 8 && left > 1e-4; iter++) {
       const wh = this.world.raycast(b.x, b.y, b.z, dx, dy, dz, left, b.ignore);
       const limit = wh ? wh.t : left;
-      const ph = this.raycastPlayers(b.p, b.x, b.y, b.z, dx, dy, dz, limit, b.rewind);
+      const ph = this.raycastPlayers(b.p, b.x, b.y, b.z, dx, dy, dz, limit, b.rewind, b.through);
       if (ph) {
         const head = ph.zone === 'head';
         let dmg = b.def.damage * b.mult * this.falloff(b.def, b.dist + ph.t) * (head ? b.def.headMult : ZONES[ph.zone]);
-        if (ph.zone === 'chest' || ph.zone === 'stomach') dmg = this.armoured(ph.p, dmg);
+        const torso = ph.zone === 'chest' || ph.zone === 'stomach', cost = torso && ph.p.vest > 0 ? VEST_PEN : BODY_PEN; if (torso) dmg = this.armoured(ph.p, dmg);
         this.impact(b, b.x + dx * ph.t, b.y + dy * ph.t, b.z + dz * ph.t, -dx, 0, -dz, 1, -1);
         this.damage(ph.p, dmg, b.p, b.def.id, head);
-        return false;
+        if (cost >= b.power - 0.05) return false;
+        b.mult *= 0.35 + 0.65 * (1 - cost / b.power); b.power -= cost; (b.through ||= new Set()).add(ph.p);      // it goes on behind them, slower: do not stand in a line
+        b.x += dx * ph.t; b.y += dy * ph.t; b.z += dz * ph.t; b.dist += ph.t; left -= ph.t; continue;
       }
       if (!wh) { b.x += dx * left; b.y += dy * left; b.z += dz * left; b.dist += left; break; }
       const box = wh.box, wall = box && box.wallId !== undefined ? this.world.walls[box.wallId] : null;
@@ -802,10 +804,10 @@ export class Sim {
   }
 
   // Ray vs body: head sphere + oriented chest / stomach / leg boxes that follow yaw, lean, crouch and prone.
-  raycastPlayers(shooter, ox, oy, oz, dx, dy, dz, maxT, rewind) {
+  raycastPlayers(shooter, ox, oy, oz, dx, dy, dz, maxT, rewind, through = null) {
     let best = null;
     for (const q of this.players.values()) {
-      if (!q.alive || q === shooter || q.team === shooter.team) continue;
+      if (!q.alive || q === shooter || q.team === shooter.team || through?.has(q)) continue;
       const s = this.hitboxOf(q, rewind);
       // quick reject: closest approach to the body axis
       const rx = ox - s.x, ry = oy - s.y, rz = oz - s.z;
@@ -849,19 +851,19 @@ export class Sim {
   damage(victim, amount, attacker, weapon, head) {
     if (!victim.alive || amount <= 0) return;
     if (this.phase === PHASE.WARMUP || this.phase === PHASE.MATCH_END || this.phase === PHASE.PREP) return;
-    amount = Math.round(amount);
+    amount = Math.round(amount); if (!amount) return;
     victim.hp -= amount;
     victim.lastHurtTime = this.time;
     victim.tag = Math.min(1, (victim.tag || 0) + amount / 60);     // hits slow you down
     if (attacker) victim.lastAttacker = attacker.id;
-    this.emit({ e: 'hit', a: attacker ? attacker.id : null, v: victim.id, d: amount, h: head ? 1 : 0, k: victim.hp <= 0 ? 1 : 0 });
+    this.emit({ e: 'hit', a: attacker ? attacker.id : null, v: victim.id, d: amount, h: head ? 1 : 0, k: victim.hp <= 0 ? 1 : 0, w: weapon });
     if (victim.brain && attacker) victim.brain.onHurt(attacker);
     if (victim.hp <= 0) {
       victim.hp = 0;
       victim.alive = false; victim.diedAt = this.time;
       victim.act = null;
       if (victim.cook) this.throwNade(victim, 0.6);                 // it slips out of the hand, still live
-      if (this.phase === PHASE.ACTION) victim.deaths++;           // a blast after the round is decided does not count
+      if (this.phase === PHASE.ACTION || attacker) victim.deaths++;      // the device going off after the round is decided does not count, being shot then does
       if (attacker && attacker !== victim) {
         if (attacker.team !== victim.team) { attacker.kills++; attacker.score += 100 + (head ? 25 : 0); this.pay(attacker, bounty(weapon)); }
         else { attacker.score -= 100; this.pay(attacker, -300); }
@@ -949,8 +951,7 @@ export class Sim {
     if (this.phase === PHASE.ACTION && side === 'atk' && !d) {
       const site = this.siteAt(p.x, p.z);
       if (site && p.onGround) { type = 'plant'; target = site; }
-    } else if (this.phase === PHASE.ACTION && side === 'def' && d && d.state === 'planted' &&
-               Math.hypot(p.x - d.x, p.z - d.z) < 1.8) {
+    } else if (this.phase === PHASE.ACTION && side === 'def' && d && d.state === 'planted' && reaches(this.world, p, d)) {
       type = 'defuse'; target = 'dev';
     }
     if (!type && side === 'def' && p.reinforceLeft > 0 && (this.phase === PHASE.PREP || this.phase === PHASE.ACTION)) {
@@ -978,7 +979,7 @@ export class Sim {
       if (type === 'plant') {
         // set down in front of the planter, against the wall if there is one
         const f = forward(p.yaw, 0), wh = this.world.raycast(p.x, p.y + 0.25, p.z, f[0], 0, f[2], 0.85), k = wh ? Math.max(0, wh.t - 0.3) : 0.55, dx = r2(p.x + f[0] * k), dz = r2(p.z + f[2] * k);
-        this.device = { state: 'planted', x: dx, y: p.y, z: dz, yaw: r2(p.yaw), site: target, explodeAt: this.time + TIMING.deviceTimer, planter: p.id };
+        this.device = { state: 'planted', x: dx, y: p.y, z: dz, yaw: r2(p.yaw), site: target, explodeAt: this.time + TIMING.deviceTimer, planter: p.id, from: [p.x, p.z] };
         p.score += 50; this.pay(p, MONEY.plant);
         this.emit({ e: 'plant', id: p.id, site: target, x: dx, y: r2(p.y), z: dz });
       } else if (type === 'defuse') {
@@ -1030,12 +1031,12 @@ export class Sim {
   updateNades() {
     if (!this.nades.length) return;
     const hit = (n) => this.emit({ e: 'clink', x: r2(n.x), y: r2(n.y), z: r2(n.z) });
-    this.nades = this.nades.filter((n) => {
+    const list = this.nades, stay = this.nades = [];                 // one that goes off can make somebody drop another: that one lands in the new list
+    for (const n of list) {
       const over = this.time - n.at, moving = n.type === 'smoke' && over < 1.5 && Math.hypot(n.vx, n.vy, n.vz) > 1;      // a smoke grenade first comes to rest
-      if ((over >= 0 && !moving) || (n.type === 'fire' && n.down)) { this.popNade(n); return false; }
-      stepNade(this.world, n, DT, hit);
-      return true;
-    });
+      if ((over >= 0 && !moving) || (n.type === 'fire' && n.down)) { this.popNade(n); continue; }
+      stepNade(this.world, n, DT, hit); stay.push(n);
+    }
   }
 
   popNade(n) {

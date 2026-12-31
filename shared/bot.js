@@ -1,7 +1,7 @@
 // Bot AI: perception (sight + hearing), aim with human-like error/reaction, objective play, wall breaking.
 import { BOT_LEVELS, WEAPONS, PHASE, NADES, NADE_IDS, KNIFE, TIMING } from './constants.js';
 import { PRICES, CARRY, KIT_TIME } from './economy.js';
-import { eyePos } from './movement.js';
+import { eyePos, reaches } from './movement.js';
 import { wrapAngle, rightVec } from './physics.js';
 import { intel, plan, lineup } from './tactics.js';
 
@@ -671,7 +671,7 @@ export class BotBrain {
     const need = (p.kit ? KIT_TIME : TIMING.defuseTime) + Math.max(0, d - 1.3) / 4.4; if (!p.act && dev.explodeAt - now < need - 0.3 && this.L.team > 0.4) { this.flee(now, dev); return; }      // too late: save yourself
     if (this.gather !== dev.explodeAt) { this.gather = dev.explodeAt; this.goInAt = now + (6 + rand() * 1.5) * (0.6 + this.L.team * 0.4) + 1; }
     if (now < this.goInAt && d > 9 && d < 18) { const wait = [...sim.players.values()].some((q) => q !== p && q.alive && q.team === p.team && Math.hypot(q.x - dev.x, q.z - dev.z) > 19); if (wait) { this.scan(now, true); this.aimYaw = yawTo(dev.x - p.x, dev.z - p.z) + (this.glance || 0) * 0.6; I.crouch = this.tempo > 1; return; } }
-    if (d < 1.3) { this.peek = null; I.interact = true; I.crouch = true; this.aimPitch = -0.6; return; }
+    if (d < 1.3) { if (reaches(sim.world, p, dev)) { this.peek = null; I.interact = true; I.crouch = true; this.aimPitch = -0.6; return; } if (dev.from) { this.advance(dev.from[0], dev.from[1], 0); return; } }      // something is in the way: go where it was set down from
     this.advance(dev.x, dev.z, d < 22 && dev.explodeAt - now > 16 ? 1 : 0);
   }
 

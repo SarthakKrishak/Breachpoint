@@ -16,7 +16,7 @@ export const G = {
   uEnv: { value: flat(128, 128, 128) }, uEnvMul: { value: 1 }, uEnvRot: { value: 0 },
   uFlashPos: { value: new THREE.Vector3(0, -99, 0) }, uFlashCol: { value: new THREE.Vector3() },
   uFog: { value: new THREE.Vector4() }, uWet: { value: 0 }, uTime: { value: 0 },
-  uSmoke: { value: tex3() }, uNoise: { value: tex3() }, uSmokeOrg: { value: new THREE.Vector3() }, uSmokeInv: { value: new THREE.Vector3(1, 1, 1) }, uSmokeN: { value: 0 }, uSmokeLo: { value: [0, 1, 2, 3].map(() => new THREE.Vector3()) }, uSmokeHi: { value: [0, 1, 2, 3].map(() => new THREE.Vector3()) },      // see clouds.js
+  uSmoke: { value: tex3() }, uNoise: { value: tex3() }, uSmokeOrg: { value: new THREE.Vector3() }, uSmokeInv: { value: new THREE.Vector3(1, 1, 1) }, uSmokeN: { value: 0 }, uSmokeLo: { value: new Float32Array(12) }, uSmokeHi: { value: new Float32Array(12) },      // four boxes, x y z each, see clouds.js. Flat, because they are sent again for every material
 };
 
 export const LIGHT_GLSL = /* glsl */`
@@ -195,14 +195,20 @@ void main() {
   vec3 N = Ng, V = cameraPosition - vP, alb = vec3(.5), emis = vec3(0.); float dist = length(V), rough = .7, metal = 0., ao = 1., alpha = 1.; V /= dist;
   #ifdef WORLD
     vec4 m1 = uM1[vMat], m2 = uM2[vMat]; vec3 uvl = vec3(vUv2, m1.x);
-    vec4 t = texture(uTexA, uvl); vec3 nm = texture(uTexN, uvl).xyz * 2. - 1.;
+    vec4 t = texture(uTexA, uvl); 
+    #ifdef SMOOTH
+      vec2 dx = dFdx(vUv2), dy = dFdy(vUv2); vec3 nm = vec3(0., 0., 1.); if (m2.x < 0.) nm = textureGrad(uTexN, uvl, dx, dy).xyz * 2. - 1.;      // only ribbed metal keeps its shape
+    #else
+      vec3 nm = texture(uTexN, uvl).xyz * 2. - 1.;
+    #endif
+   
     alb = min(t.rgb * vTint * m1.w, vec3(.9)); rough = clamp((t.a * 2. - 1.) * m1.z, .05, 1.); metal = m1.y;
     #ifdef MACRO
       float mac = texture(uTexA, vec3(vUv2 * .137 + .31, m1.x)).g / m2.w; alb *= mix(1., clamp(mac, .55, 1.5), .45);
     #else
       float mac = 1.;
     #endif
-    nm.xy *= m2.x; vec3 an = abs(Ng), T = an.x > .7 ? vec3(0., 0., -sign(Ng.x)) : an.y > .7 ? vec3(1., 0., 0.) : vec3(sign(Ng.z), 0., 0.), B = an.y > .7 ? vec3(0., 0., -1.) : vec3(0., 1., 0.);
+    nm.xy *= abs(m2.x); vec3 an = abs(Ng), T = an.x > .7 ? vec3(0., 0., -sign(Ng.x)) : an.y > .7 ? vec3(1., 0., 0.) : vec3(sign(Ng.z), 0., 0.), B = an.y > .7 ? vec3(0., 0., -1.) : vec3(0., 1., 0.);
     #ifdef FREEUV
       N = perturb(Ng, nm, vUv2);
     #else
@@ -267,11 +273,12 @@ function make(defines, uniforms = {}, o = {}) {
 }
 
 // ───────── world surfaces: one material, texture arrays
-const ids = Object.keys(SURF), v4 = () => ids.map(() => new THREE.Vector4());
+const ids = Object.keys(SURF), v4 = () => new Float32Array(ids.length * 4);      // four numbers per surface, flat
 export const worldU = { uTexA: { value: null }, uTexN: { value: null }, uM1: { value: v4() }, uM2: { value: v4() }, uWet: G.uWet, uVmDim: G.uVmDim };
 const NM = { WORLD: 1, NMAT: ids.length };
 export const worldMat = make({ ...NM, MACRO: 1 }, worldU);
 export const freeMat = make({ ...NM, FREEUV: 1 }, worldU);            // rotated / curved geometry
+export function setRelief(on) { for (const m of [worldMat, freeMat]) { if (!m.defines.SMOOTH === on) continue; if (on) delete m.defines.SMOOTH; else m.defines.SMOOTH = 1; m.needsUpdate = true; } }      // the small bumps of walls and floors are the dearest part of lighting them. The ribs of containers and sheds stay, they are their shape
 export function setMacro(on) { if (!!worldMat.defines.MACRO === on) return; if (on) worldMat.defines.MACRO = 1; else delete worldMat.defines.MACRO; worldMat.needsUpdate = true; }
 
 export const propMat = (t, o = {}) => make({ PROP: 1, ...(o.cut ? { CUT: 1 } : {}), ...(o.vm ? { VM: 1 } : {}), ...(o.skin ? { SKIN: 1 } : {}), ...(o.decal ? { DECAL: 1 } : {}), ...(o.paint ? { PAINT: 1 } : {}) }, {
@@ -314,16 +321,18 @@ async function layerPixels(name, size) {
   return pixels.get(k);
 }
 // Load the texture sets used by a map into two arrays (albedo + roughness, normals).
-export async function loadSurfaces(keys, size, aniso) {
+let asked = 0; export async function loadSurfaces(keys, size, aniso) {
+  const my = ++asked;
   const names = [...new Set(keys.map((k) => SURF[k].tex))], n = names.length;
   const A = new Uint8Array(size * size * 4 * n), B = new Uint8Array(size * size * 4 * n);
   await Promise.all(names.map(async (t, i) => { const [a, b] = await Promise.all([layerPixels(t, size), layerPixels(t + '_n', size)]); A.set(a, i * size * size * 4); B.set(b, i * size * size * 4); }));
+  if (my !== asked) return;      // another map or quality was asked for meanwhile
   const lin = Float32Array.from({ length: 256 }, (_, v) => (v /= 255) <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4), mean = names.map((_, i) => { let s = 0, c = 0; for (let k = i * size * size * 4 + 1, e = k + size * size * 4; k < e; k += 28) { s += lin[A[k]]; c++; } return Math.max(0.02, s / c); });      // average brightness of each surface, so the shader does not have to look it up per pixel
   pixels.clear();
   const mk = (d, srgb) => { const t = new THREE.DataArrayTexture(d, size, size, n); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.minFilter = THREE.LinearMipmapLinearFilter; t.magFilter = THREE.LinearFilter; t.generateMipmaps = true; t.anisotropy = aniso; if (srgb) t.colorSpace = THREE.SRGBColorSpace; t.needsUpdate = true; t.onUpdate = () => { t.image.data = null; t.onUpdate = null; }; return t; };
   worldU.uTexA.value?.dispose(); worldU.uTexN.value?.dispose();
   worldU.uTexA.value = mk(A, true); worldU.uTexN.value = mk(B, false);
-  ids.forEach((k, i) => { const s = SURF[k]; worldU.uM1.value[i].set(Math.max(0, names.indexOf(s.tex)), s.metal, s.rough, s.gain || 1); worldU.uM2.value[i].set(s.n, s.grid, s.glow, mean[worldU.uM1.value[i].x]); });
+  ids.forEach((k, i) => { const s = SURF[k]; const t = Math.max(0, names.indexOf(s.tex)); worldU.uM1.value.set([t, s.metal, s.rough, s.gain || 1], i * 4); worldU.uM2.value.set([s.tex === 'container' ? -s.n : s.n, s.grid || 0, s.glow || 0, mean[t]], i * 4); });
 }
 
 // Raw RGBE (256×128) → half-float equirect with mips, used for blurred reflections.

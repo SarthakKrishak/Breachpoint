@@ -37,7 +37,7 @@ export class SnapWriter {
     this.was = same ? this.now : null; this.now = same && spare ? spare : new Int32Array(n * W);      // another list of players: everybody gets a full message
     for (let i = 0; i < n; i++) quantize(s.ps[i], this.now, i * W);
     const all = this.all = { ph: s.phase, rd: s.round, sc: s.score, sd: s.sides, id, dv: s.dev && { ...s.dev, left: undefined }, zn: s.zn, sk: s.sk }; let d = null;
-    for (const k in all) { const t = JSON.stringify(all[k]); if (this.slow[k] !== t) { this.slow[k] = t; (d ||= {})[k] = all[k]; } }
+    for (const k in all) { if (k === 'sk' && this.sk === s.sk) continue; const t = JSON.stringify(all[k]); if (this.slow[k] !== t) { this.slow[k] = t; (d ||= {})[k] = all[k]; } } this.sk = s.sk;      // finishes are never changed in place, and writing them out is most of the work here
     if (s.ev.length) (d ||= {}).ev = s.ev; this.diff = d;
   }
   message(team, missed = null) {

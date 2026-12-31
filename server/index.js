@@ -26,7 +26,8 @@ const PORT = +process.env.PORT || 3000;
 const MAX_MATCHES = +process.env.MAX_MATCHES || 24, MAX_SOCKETS = +process.env.MAX_SOCKETS || 300, MAX_PER_ADDRESS = 16;
 
 // ───────────────────────────── http
-const files = new Files(ROOT, { clarity: (process.env.CLARITY_ID || '').trim(), google: (process.env.GOOGLE_VERIFY || '').trim(), bing: (process.env.BING_VERIFY || '').trim() }), isLocal = (req) => /^(localhost|127\.0\.0\.1|\[::1\])(:|$)/.test(req.headers.host || '');
+const files = new Files(ROOT, { clarity: (process.env.CLARITY_ID || '').trim(), google: (process.env.GOOGLE_VERIFY || '').trim(), bing: (process.env.BING_VERIFY || '').trim() }), loopback = (req) => /^(::1$|127\.|::ffff:127\.)/.test(req.socket.remoteAddress || ''),
+  isLocal = (req) => loopback(req) && /^(localhost|127\.0\.0\.1|\[::1\])(:|$)/.test(req.headers.host || '');      // somebody at this computer: the name alone can be made up, and what comes through the tunnel has the name of the tunnel
 const server = http.createServer((req, res) => {
   const path = (req.url || '/').split('?')[0];
   if (req.method !== 'GET' && req.method !== 'HEAD') return files.end(req, res, 405, 'method not allowed');
@@ -193,8 +194,9 @@ function linksFor(client) {
 // host, see tools/build_site.mjs) may open one, so no other site can play in a visitor's name.
 const hostOf = (u) => { try { return new URL(u).host; } catch { return ''; } };
 const ownPage = (req) => { const o = req.headers.origin; if (!o) return true; const h = hostOf(o); return !!h && (h === req.headers.host || h === files.site.host || h === hostOf(publicUrl) || h === hostOf(tunnel.url)); };
-// Behind a proxy every socket has the proxy's address, and the proxy names the real one. If it does not, there is nothing to count by.
-const addressOf = (req) => { const h = req.headers; return process.env.RENDER || tunnel.url ? h['cf-connecting-ip'] || (h['x-forwarded-for'] || '').split(',')[0].trim() : req.socket.remoteAddress || ''; };
+// Behind Render or the tunnel every socket has the proxy's address, and Cloudflare, which is in front of both, names the real one. X-Forwarded-For
+// is no good for that: whoever connects can write anything into it. Without a name there is nothing to count by.
+const addressOf = (req) => (process.env.RENDER || (tunnel.url && loopback(req)) ? req.headers['cf-connecting-ip'] : req.socket.remoteAddress) || '';
 const addresses = new Map();
 const wss = new WebSocketServer({
   server, maxPayload: 8 * 1024,

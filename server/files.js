@@ -34,9 +34,10 @@ export class Files {
     this.refresh();
   }
 
-  // The version is a fingerprint of all code. While developing, an edited file changes it with the next page load.
-  refresh() {
-    if (this.v && process.env.RENDER) return;
+  // The version is a fingerprint of all code. While developing, an edited file changes it with the next page load. Looking at every file takes
+  // milliseconds in which no match goes on, and a visitor asks for more than a hundred files, so between two pages it happens once a second at most.
+  refresh(visit = true) {
+    const now = performance.now(); if (this.v && (process.env.RENDER || (!visit && now - this.at < 1000))) return; this.at = now;
     const code = [...walk(path.join(this.root, 'client/js'), (f) => f.endsWith('.js')), ...walk(path.join(this.root, 'client/css'), (f) => f.endsWith('.css')), ...walk(path.join(this.root, 'shared'), (f) => f.endsWith('.js'))].sort(), page = path.join(this.root, 'client/index.html'), three = path.join(this.root, 'node_modules/three/package.json');
     const stamp = [...code, page, three].map((f) => { const s = fs.statSync(f); return s.size + '.' + s.mtimeMs; }).join(); if (stamp === this.stamp) return; this.stamp = stamp;
     const h = createHash('sha256'); for (const f of [...code, three]) h.update(path.basename(f)).update(fs.readFileSync(f)); this.v = h.digest('hex').slice(0, 12);
@@ -68,7 +69,7 @@ export class Files {
   async serve(req, res, local) {
     let url; try { url = decodeURIComponent((req.url || '/').split('?')[0]); } catch { return this.end(req, res, 400, 'bad request'); }
     if (url.includes('\0') || url.includes('\\')) return this.end(req, res, 400, 'bad request');
-    this.refresh(); const doc = this.docs.get(url); if (doc) return this.send(req, res, { 'Content-Type': doc.type, 'Cache-Control': 'no-cache' }, doc.packed, doc.tag, async () => doc.body, true);
+    this.refresh(this.docs.has(url)); const doc = this.docs.get(url); if (doc) return this.send(req, res, { 'Content-Type': doc.type, 'Cache-Control': 'no-cache' }, doc.packed, doc.tag, async () => doc.body, true);
     if (url.length > 1 && url.endsWith('/') && this.docs.has(url.slice(0, -1))) { res.writeHead(301, { Location: url.slice(0, -1) }); return res.end(); }
     if (url === '/favicon.ico') url = '/assets/icon-96.png';
     if (url === '/dev.html') { if (!local) return this.end(req, res, 404, 'not found'); req.bench = [...fs.readFileSync(path.join(this.routes.find(([p]) => p === '/')[1], 'dev.html'), 'utf8').matchAll(/<script[^>]*>([\s\S]*?)<\/script>/g)].map((s) => `'sha256-${createHash('sha256').update(s[1]).digest('base64')}'`).join(' '); }      // the renderer's test bench, only on this computer

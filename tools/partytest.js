@@ -40,22 +40,24 @@ ok('updates arrive evenly', +q(0.99) < 26 && gap.length > 290, `${(gap.length / 
 
 const was = b.match.you; b.ws.terminate(); await until(() => a.ev.some((e) => e.e === 'roster' && e.list.some((r) => r.id === was && r.bot)));
 ok('a bot covers a dropped player', a.ev.some((e) => e.e === 'roster' && e.list.some((r) => r.id === was && r.bot)));
-const b2 = await client('Ben'); b2.p('join', { code }); await until(() => b2.party); ok('dropped player finds the room again', b2.party?.running && b2.party.members.length === 2);
+let ben; const B = () => ben, b2 = await client('Ben'); b2.p('join', { code }); await until(() => b2.party); ok('dropped player finds the room again', b2.party?.running && b2.party.members.length === 2);
 b2.p('enter'); await until(() => b2.match && b2.last); ok('and gets the same seat back', b2.match?.you === was && !b2.match.full.roster.find((r) => r.id === was).bot);
 await until(() => b2.ev.some((e) => e.e === 'tp' && e.id === was)); const tp = b2.ev.find((e) => e.e === 'tp' && e.id === was), me = () => b2.last.ps.find((p) => p.id === was);
 b2.say({ t: 'in', mx: 0, mz: 0, yaw: 1.25, pitch: 0, pos: [tp.x, tp.y, tp.z], tp: tp.n }); await wait(150); ok('and controls it', Math.abs(me().yaw - 1.25) < 0.01, `yaw ${me().yaw}`);
 
+{ const id = a.match.id, again = await client('Ben'); a.say({ t: 'leave', m: id }); await until(() => a.party.members.some((m) => !m.playing)); again.p('join', { code }); await until(() => again.party && b2.gone); await wait(200); ok('the last player opening the room in the same tab again does not end the match', again.party?.running && /another tab/.test(b2.gone), b2.gone); again.p('enter'); await until(() => again.match && again.last); ok('and they are back in their seat', again.match?.id === id && again.match.you === was); b2.ws.close(); a.p('enter'); await until(() => a.party.members.every((m) => m.playing)); ben = again; }
 a.say({ t: 'leave', m: 'r0' }); await wait(120); ok('a late leave for an older match is ignored', a.party.members[0].playing);
-a.say({ t: 'leave', m: a.match.id }); b2.say({ t: 'leave', m: b2.match.id }); await until(() => !a.party.running); ok('everybody left: back in the lobby', !a.party.running && a.party.members.every((m) => !m.playing));
+a.say({ t: 'leave', m: a.match.id }); B().say({ t: 'leave', m: B().match.id }); await until(() => !a.party.running); ok('everybody left: back in the lobby', !a.party.running && a.party.members.every((m) => !m.playing));
 
 a.p('set', { opts: { size: 3 } }); await until(() => a.party.opts.size === 3); a.p('cpu', { team: -1 }); await until(() => a.party.cpus.length === 4); ok('host fills the empty places', a.party.cpus.length === 4 && new Set(a.party.cpus.map((c) => c.name)).size === 4);
 a.p('nocpu', { id: a.party.cpus[0].id }); await until(() => a.party.cpus.length === 3); ok('host removes one CPU', a.party.cpus.length === 3);
-a.p('set', { opts: { size: 2 } }); await until(() => a.party.opts.size === 2); ok('smaller teams drop CPUs, not people', a.party.members.length === 2 && a.party.cpus.length === 2, `${a.party.cpus.length} CPUs`); a.match = b2.match = null; a.p('start'); await until(() => a.match && b2.match);
+a.p('set', { opts: { size: 2 } }); await until(() => a.party.opts.size === 2); ok('smaller teams drop CPUs, not people', a.party.members.length === 2 && a.party.cpus.length === 2, `${a.party.cpus.length} CPUs`); a.match = B().match = null; a.p('start'); await until(() => a.match && B().match);
 ok('2v2 with two CPUs', a.match?.full.roster.length === 4 && a.match.full.roster.filter((r) => r.bot).length === 2);
 x.p('join', { code }); await until(() => x.party); x.p('enter'); await until(() => x.match); ok('late friend takes a bot seat', x.match && x.match.full.roster.length === 4 && x.match.full.roster.filter((r) => r.bot).length === 1);
 a.p('kick', { id: x.party.you }); x.gone = ''; await until(() => x.gone); ok('host removes a player', /removed/.test(x.gone) && a.party.members.length === 2, x.gone);
-a.p('leave'); await until(() => b2.party.members.length === 1); ok('host leaves, the next player is host', b2.party.host === b2.party.you);
-b2.p('leave'); for (const c of [a, b2, x]) c.ws.close();
+x.gone = ''; x.p('join', { code }); await until(() => x.gone); ok('and they cannot come straight back', /few minutes/.test(x.gone) && !x.party && a.party.members.length === 2, x.gone);
+a.p('leave'); await until(() => B().party.members.length === 1); ok('host leaves, the next player is host', B().party.host === B().party.you);
+B().p('leave'); for (const c of [a, B(), x]) c.ws.close();
 // Breach with money on the harbour map: buying, prices, finishes and what the other side may know
 const m1 = await client('Moe'), m2 = await client('Mia'); m1.say({ t: 'skins', s: { pistol: 'sand', rifle: 'fracture', nonsense: 'sand' } }); m1.p('create', { opts: { size: 1, gameMode: 'normal', mapId: 'breakwater', money: true } }); await until(() => m1.party);
 m2.p('join', { code: m1.party.code }); await until(() => m2.party); m1.p('start'); await until(() => m1.match && m2.match); m1.say({ t: 'ready' }); m2.say({ t: 'ready' }); await until(() => m1.last?.phase === 'prep', 9000);

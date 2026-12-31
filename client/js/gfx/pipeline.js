@@ -29,7 +29,7 @@ void main() {
   c = mix(c * 12.92, 1.055 * pow(max(c, 1e-5), vec3(1. / 2.4)) - .055, step(.0031308, c));
   gl_FragColor = vec4(c + (fract(sin(dot(gl_FragCoord.xy + seed, vec2(12.9898, 78.233))) * 43758.5453) - .5) / 200., 1.);
 }`.replace('void main', 'vec3 b1v(vec2 u) { return texture(b0, u).rgb * .5 + texture(b1, u).rgb * .3 + texture(b2, u).rgb * .3; }\nvoid main'), this.u);
-    const c = gl.getContext(); this.ext = c.getExtension('EXT_disjoint_timer_query_webgl2'); this.q = []; this.gpu = 0; this.hold = 0; this.skip = 0; this.full = 0;
+    const c = gl.getContext(); this.ext = c.getExtension('EXT_disjoint_timer_query_webgl2'); this.q = []; this.gpu = 0; this.work = 0; this.hold = 0; this.skip = 0; this.full = 0;
   }
 
   setup(w, h, o) {                                                     // called on resize / quality change only
@@ -52,10 +52,23 @@ void main() {
   adapt(frameMs) {
     const c = this.gl.getContext(), take = (ms, sc) => { this.gpu = ms; const f = ms / (0.25 + 0.75 * sc * sc); if (f > 400) return; this.full = !this.full ? f : this.full + (f - this.full) * (f > this.full ? 0.5 : 0.05); this.mean = this.mean ? this.mean + (f - this.mean) * 0.02 : f; };
     while (this.q.length) { const q = this.q[0]; if (!c.getQueryParameter(q, c.QUERY_RESULT_AVAILABLE)) break; if (!c.getParameter(this.ext.GPU_DISJOINT_EXT) && !this.skip) take(c.getQueryParameter(q, c.QUERY_RESULT) / 1e6, q.scale); c.deleteQuery(q); this.q.shift(); } if (this.skip) this.skip--;
-    if (!this.ext) take(Math.min(60, frameMs) * 0.8, this.scale); if (!this.auto) { this.scale = 1; return; } if (!this.full) return;
+    if (!this.auto) { this.scale = 1; return; } if (!this.ext) return this.watch(frameMs); if (!this.full) return;
     if (this.n++ % 30 === 0) this.pace(); const s = this.fits(this.target, this.full), v = Math.max(this.min, Math.min(1, s));
     if (s < this.min * 0.97) { if (++this.short > 90 && this.lite < 2) { this.lite++; this.short = 0; this.setup(...this.asked); this.skip = 6; this.full = this.mean = 0; return; } } else if (this.short) this.short--;      // too slow even at the lowest resolution: do without smooth edges, then without glow
     if (v < this.scale - 0.015) this.scale = v; else if (v > this.scale + 0.03 && --this.hold < 0) { this.scale = Math.min(v, this.scale + 0.02); this.hold = 8; }
+  }
+  // Firefox and Safari do not say how long the graphics chip worked, only when the next picture came, and that is never sooner than the display's
+  // rhythm. So look at half a second at a time: too many late pictures lower the resolution, a clean stretch raises it a little. A step up that
+  // did not work is taken back, and the next try waits twice as long.
+  watch(ms) {
+    const W = this.win ||= { n: 0, t: 0, late: 0, good: 0, wait: 2, up: 0 }, beat = 1000 / Math.min(this.target, this.hz); if (this.skip) { this.skip--; return; }
+    W.n++; W.t += ms; if (ms > beat * 1.35) W.late++; if (W.t < 500 || W.n < 12) return; const bad = W.late / W.n, cpu = this.work > beat * 0.8; W.n = W.t = W.late = 0;
+    if (bad > 0.12) {
+      W.good = 0; if (W.up) { this.scale = W.up; W.up = 0; W.wait = Math.min(40, W.wait * 2); return; }
+      const low = cpu ? Math.max(this.min, 0.7) : this.min, rates = [this.hz, this.hz / 2, this.hz / 3].filter((r) => r > 58), next = !this.goal && rates.find((r) => r < this.target - 1);      // the processor is what is late: a coarser picture would not help much
+      if (this.scale < 0.82 && next) { this.target = next; this.short = 0; return; } if (this.scale > low + 0.01) { this.scale = Math.max(low, this.scale * (bad > 0.5 ? 0.84 : 0.93)); return; }
+      if (!cpu && ++this.short > 3 && this.lite < 2) { this.lite++; this.short = 0; this.setup(...this.asked); this.skip = 6; }
+    } else if (bad < 0.04) { this.short = 0; if (W.up && W.good > 2) { W.up = 0; W.wait = Math.max(2, W.wait / 2); } if (++W.good >= W.wait && this.scale < 1) { W.up = this.scale; W.good = 0; this.scale = Math.min(1, this.scale + 0.04); } }
   }
   // the resolution at which a picture of this cost is ready in time for so many a second
   fits(rate, cost) { return Math.sqrt(Math.max(0, (1000 / rate * 0.74 / cost - 0.25) / 0.75)); }

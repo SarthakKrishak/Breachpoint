@@ -1,6 +1,7 @@
 // Match HUD. Elements are looked up once and only touched when their value changes.
 import { WEAPONS, OPTICS, ITEMS, NADES, NADE_SLOTS, KNIFE, SIDEARMS, held, opticFor } from '/shared/constants.js';
 import { PRICES, GEAR, CARRY } from '/shared/economy.js';
+import { reaches } from '/shared/movement.js';
 import { badge, arenaName } from './badge.js';
 import { keyName } from './input.js';
 
@@ -89,7 +90,7 @@ export class Hud {
     if (ms.sl === KNIFE && g.cuts < 4 && live) return `${k('fire')} Slash &nbsp; ${k('aim')} Stab <small>you run faster with the knife out</small>`;
     if (g.training) return g.tr.t < 14 ? `${k('loadout')} Change weapons` : '';
     if (g.arena) { const l = g.looking; if (l) { const w = WEAPONS[l.weapon]; return ms.p0 === w.id ? `${w.name} equipped` : `${k('use')} Take the ${w.name} <small>${w.cls.toLowerCase()}</small>`; } return !ms.p0 && live ? `Look at a weapon on the table and press ${k('use')}` : ''; }
-    const site = g.siteAt(g.me.x, g.me.z); if (s.phase === 'action' && side === 'atk' && !s.dev && site) return `Hold ${k('use')} to plant the device`; if (dev && side === 'def' && Math.hypot(dev.x - g.me.x, dev.z - g.me.z) < 1.8) return `Hold ${k('use')} to defuse`;
+    const site = g.siteAt(g.me.x, g.me.z); if (s.phase === 'action' && side === 'atk' && !s.dev && site) return `Hold ${k('use')} to plant the device`; if (dev && side === 'def' && reaches(g.world, g.me, dev)) return `Hold ${k('use')} to defuse`;
     const w = live && g.lookWall(); if (w) { if (side === 'def' && ms.rf > 0 && w.kind === 'soft' && !w.reinforced) return `Hold ${k('use')} to reinforce this wall`; if (side === 'atk' && ms.br > 0 && !w.reinforced && s.phase === 'action') return `${k('gadget')} Breach charge &nbsp; ${k('melee')} Smash`; if (w.kind === 'barricade') return `${k('melee')} Smash the barricade`; }
     return s.phase === 'prep' ? `${k('loadout')} ${g.eco ? 'Buy weapons and equipment' : 'Open loadout'}` : '';
   }

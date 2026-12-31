@@ -84,6 +84,7 @@ void main() { vec2 n = vC.xy / vC.w * vec2(asp, 1.) / R; vec2 q = n / M; float c
     if (s.re > 0 || s.tilt > 0.01) this.anim(s, U, pistol, L, Lf, Ln, Lo, Rg, Rf, Rn, (dx, dy, dz, a1, a2, a3) => { p.x += dx; p.y += dy; p.z += dz; rx += a1; ry += a2; rz += a3; }, dt);
     if (s.melee > 0) { const k = 1 - s.melee / 0.4, m = sm(0, 0.35, k) * (1 - sm(0.45, 1, k)); p.z -= m * 0.2; p.x -= m * 0.06; rx -= m * 0.2; ry += m * 0.7; rz += m * 0.5; }
     if (st.work) { const w = s.work = Math.min(1, (s.work || 0) + dt * 5); p.y -= w * 0.16; rx -= w * 0.5; rz += w * 0.25; } else if (s.work > 0) { s.work = Math.max(0, s.work - dt * 4); p.y -= s.work * 0.16; rx -= s.work * 0.5; rz += s.work * 0.25; }      // hands busy on the ground
+    s.near = (s.near || 0) + ((s.re > 0 ? 0 : st.near || 0) - (s.near || 0)) * Math.min(1, dt * 9); if (s.near > 0.001) { const n = s.near * h; p.z += n * 0.085; p.y -= n * 0.03; rx += n * 0.4; ry += n * 0.16; }      // a wall right in front: muzzle up, elbows in
     this.hold.rotation.set(rx, ry, rz, 'YXZ');
     // hands: gun space → camera space
     if (this.arm) { const q = _q.setFromEuler(this.hold.rotation), A = this.arm; A.R.p.copy(Rg).applyQuaternion(q).add(p); A.R.f.copy(Rf).applyQuaternion(q); A.R.n.copy(Rn).applyQuaternion(q); A.L.p.copy(L).applyQuaternion(q).add(p); A.L.f.copy(Lf).applyQuaternion(q); A.L.n.copy(Ln).applyQuaternion(q);

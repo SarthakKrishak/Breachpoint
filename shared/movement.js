@@ -58,6 +58,7 @@ export function stepMovement(world, s, inp, dt, speedMult = 1, frozen = false) {
   let wx = inp.mx || 0, wz = inp.mz || 0;
   const wl = Math.hypot(wx, wz);
   if (wl > 1) { wx /= wl; wz /= wl; }
+  if (s.yaw !== undefined && wl > 0.01) max *= 1 - (1 - PLAYER.backSpeedMult) * Math.max(0, (wx * Math.sin(s.yaw) + wz * Math.cos(s.yaw)) / Math.min(1, wl));      // nobody runs backwards as fast as forwards
   const tx = wx * max, tz = wz * max;
   const brake = s.vx * tx + s.vz * tz < -0.01;
   const k = 1 - Math.exp(-(s.onGround ? (brake ? PLAYER.counter : PLAYER.accel) : PLAYER.airAccel) * dt);     // same feel at any frame rate
@@ -85,6 +86,13 @@ export function stepMovement(world, s, inp, dt, speedMult = 1, frozen = false) {
 }
 
 // Eye position including lean, clamped so you can't lean through walls.
+// Close enough to the device to work on it, and nothing solid in between. The same rule decides on the server, for bots and for the hint on the screen.
+export function reaches(world, p, d) {
+  if (Math.hypot(p.x - d.x, p.z - d.z) >= 1.8 || Math.abs(p.y - d.y) > 1.2) return false;
+  const h = p.height ?? PLAYER.height;
+  return world.los(p.x, p.y + h * 0.5, p.z, d.x, d.y + 0.2, d.z) || world.los(p.x, p.y + h - PLAYER.eyeOffset, p.z, d.x, d.y + 0.2, d.z);
+}
+
 export function eyePos(world, p) {
   const h = p.height ?? PLAYER.height;
   const prone = p.prone || 0;

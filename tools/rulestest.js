@@ -1,7 +1,7 @@
 // Verifies arena points, grenades, smoke and fire, money, training and the sidearm: node tools/rulestest.js
 import { randomBytes } from 'node:crypto';
 import { Sim } from '../shared/sim.js';
-import { NADES, TIMING } from '../shared/constants.js';
+import { NADES, TIMING, WEAPONS } from '../shared/constants.js';
 import { MONEY, PRICES, KIT_TIME } from '../shared/economy.js';
 import { cleanSkins } from '../shared/skins.js';
 import { SMOKE, FIRE, smokeCells } from '../shared/zones.js';
@@ -9,6 +9,7 @@ import { ARENAS, arenaOf } from '../shared/ranks.js';
 import { Ranks } from '../server/ranks.js';
 import { MAP_LIST, MAPS } from '../shared/maps.js';
 import { learn, prepare } from '../shared/tactics.js';
+import { reaches, stepMovement } from '../shared/movement.js';
 
 let bad = 0;
 const ok = (name, v, more = '') => { if (!v) bad++; console.log(v ? 'ok  ' : 'FAIL', name, more); };
@@ -112,8 +113,17 @@ const throwIt = (s, slot, pitch = 0.1, secs = 5) => { run(s, 1, { slot, cookSeq:
 for (const drill of ['still', 'move', 'fight']) {
   const s = new Sim({ mapId: 'highrise', mode: 'training', drill, teamSize: 3, targets: 3, botLevel: 'normal' }); s.addPlayer({ id: 'me', name: 'Me', team: 0 }); for (let i = 0; i < 3; i++) s.addBot(1, 'normal');
   let shots = 0, moved = 0; const from = new Map(); const each = (n) => { for (const e of n.ev) if (e.e === 'shot') shots++; for (const p of n.ps) if (p.id !== 'me') { const f = from.get(p.id); if (f && Math.hypot(p.x - f[0], p.z - f[1]) < 1) moved += Math.hypot(p.x - f[0], p.z - f[1]); from.set(p.id, [p.x, p.z]); } };
-  run(s, 20, {}, each); const t = [...s.players.values()].find((p) => p.isBot), was = [t.x, t.z]; s.damage(t, 500, s.players.get('me'), 'rifle', false); const died = !t.alive; run(s, 3, {}, () => {});
-  ok(`training, ${drill}`, died && t.alive && Math.hypot(t.x - was[0], t.z - was[1]) > 0.5 && s.phase === 'action' && (drill === 'fight' || !shots) && (drill === 'still' ? moved < 1 : moved > 5), `shots ${shots}, walked ${moved.toFixed(0)} m`);
+  run(s, 20, {}, each); const t = [...s.players.values()].find((p) => p.isBot); let died = true, away = false; for (let k = 0; k < 3 && !away; k++) { const was = [t.x, t.z]; s.damage(t, 500, s.players.get('me'), 'rifle', false); died &&= !t.alive; run(s, 3, {}, () => {}); away = Math.hypot(t.x - was[0], t.z - was[1]) > 0.5; }      // the places are drawn by lot, so the same one can come twice
+  ok(`training, ${drill}`, died && t.alive && away && s.phase === 'action' && (drill === 'fight' || !shots) && (drill === 'still' ? moved < 1 : moved > 5), `shots ${shots}, walked ${moved.toFixed(0)} m`);
+}
+// ───────── things that once went wrong, and what bodies and legs do
+{
+  const start = (o = {}) => { const s = new Sim({ mapId: 'dune', teamSize: 3, money: false, ...o }); for (let i = 0; i < 6; i++) s.addPlayer({ id: 'p' + i, name: 'P', team: i % 2 }); while (s.phase !== 'action') s.step(); return [s, ...['p0', 'p1', 'p2', 'p3'].map((k) => s.players.get(k))]; };
+  { const [s, a, b] = start(); Object.assign(a, { x: 0, z: 0, y: 0 }); Object.assign(b, { x: 1, z: 0, y: 0 }); s.world.los = () => true; b.cook = { type: 'frag', at: s.time + 9 }; b.bag.frag = 1; let dropped = 0; const old = s.throwNade; s.throwNade = function (...x) { dropped++; this.nades.push({ id: 99, type: 'frag', x: 1, y: 1, z: 0, vx: 0, vy: 0, vz: 0, at: this.time + 5, owner: 'p1', team: 1 }); void old; }; s.nades = [{ id: 98, type: 'frag', x: 0.8, y: 1, z: 0, vx: 0, vy: 0, vz: 0, at: s.time - 1, owner: 'p0', team: 0 }]; s.updateNades(); ok('a grenade dropped by somebody a grenade kills is still there', dropped === 1 && !b.alive && s.nades.length === 1 && s.nades[0].id === 99, `${s.nades.length} left`); }
+  { const [s, a, b] = start(); s.events = []; s.damage(b, 12, a, 'fire', false); s.damage(b, 0.2, a, 'fire', false); const h = s.events.filter((e) => e.e === 'hit'); ok('a hit says what it was, and nothing is no hit', h.length === 1 && h[0].w === 'fire', JSON.stringify(h)); }
+  { const [s] = start(), w = s.world, d = { x: 0, y: 0, z: 0 }, me = { x: 1, y: 0, z: 0, height: 1.8 }, los = w.los; w.los = () => true; const near = reaches(w, me, d), up = reaches(w, { ...me, y: 3 }, d), far = reaches(w, { ...me, x: 2 }, d); w.los = () => false; const wall = reaches(w, me, d); w.los = los; ok('the device is only in reach nearby, on the same floor and without a wall between', near && !up && !far && !wall); }
+  { const through = (gun, vest) => { const [s, a, b, , c] = start(); s.world.raycast = () => null; for (const q of s.players.values()) if (![a, b, c].includes(q)) q.alive = false; Object.assign(a, { x: 0, y: 0, z: 0, height: 1.8 }); b.hist = c.hist = []; Object.assign(b, { x: 0, y: 0, z: -4, vest, hp: 1e4 }); Object.assign(c, { x: 0, y: 0, z: -6, vest: 0, hp: 1e4 }); s.hitboxOf = (q) => q; s.spreadFor = () => 0; s.fire(a, WEAPONS[gun], 0, -0.05, 0, 1); for (let i = 0; i < 5; i++) s.updateBullets(); return [1e4 - b.hp, 1e4 - c.hp]; }, r = through('rifle', 0), p = through('pistol', 0), v = through('rifle', 100), n = through('sniper', 100); ok('a rifle round goes on behind a body, weaker; a pistol round does not', r[0] > 0 && r[1] > 0 && r[1] < r[0] * 0.8 && p[0] > 0 && !p[1], `rifle ${r}, pistol ${p}`); ok('a vest takes more out of it', v[0] > 0 && v[1] < r[1] && n[1] > r[1], `rifle ${v}, sniper ${n}`); }
+  { const run = (mx, mz) => { const s = { x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, onGround: true, yaw: 0 }, w = { overlapsBody: () => false, moveBody: (q, x, y, z) => { q.x += x; q.z += z; q.y = 0; q.onGround = true; } }; for (let i = 0; i < 120; i++) stepMovement(w, s, { mx, mz }, 1 / 60); return Math.hypot(s.vx, s.vz); }, f = run(0, -1), b = run(0, 1), l = run(1, 0), d = run(Math.SQRT1_2, Math.SQRT1_2); ok('backwards is slower than forwards, sideways is not', Math.abs(f - l) < 0.01 && b < f * 0.9 && b > f * 0.8 && d > b && d < f, [f, l, d, b].map((q) => q.toFixed(2)).join(' ')); }
 }
 // ───────── maps: nobody sees the other side while everybody is frozen, and there is more than one way to every site
 for (const mapId of MAP_LIST) {

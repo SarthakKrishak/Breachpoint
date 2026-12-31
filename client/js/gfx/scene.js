@@ -36,6 +36,7 @@ void main() { vec3 d = normalize(vD); vec3 c = hz < .5 ? city(d) : textureLod(te
   m.frustumCulled = false; m.renderOrder = 5; return m;
 }
 
+const solid = new THREE.MeshBasicMaterial({ colorWrite: false, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 2 });
 export async function buildMap(map, world, mode) {
   const group = new THREE.Group(), chunks = new Map(), look = LOOK[map.id], office = map.theme === 'office', night = map.theme === 'night', port = map.theme === 'port', steel = night || port, [x0, z0, x1, z1] = map.bounds, R = rng(4711);
   const geoAt = (x, z) => { const k = Math.floor(x / CH) + ',' + Math.floor(z / CH); if (!chunks.has(k)) chunks.set(k, { w: new Geo(), f: new Geo() }); return chunks.get(k); };
@@ -125,6 +126,10 @@ export async function buildMap(map, world, mode) {
 
   const add = (g, m, cast) => { if (g.empty) return; const o = new THREE.Mesh(g.build(), m); o.matrixAutoUpdate = false; if (cast) o.layers.enable(2); group.add(o); };
   for (const { w, f } of chunks.values()) { add(w, worldMat, true); add(f, freeMat, true); } add(far, worldMat, false); add(farF, freeMat, false);
+  // The big faces of the map once more, only for the depth buffer and before everything else: what stands behind a wall is then not lit first and painted
+  // over afterwards. One draw call, and it saves the graphics chip up to a sixth of a picture.
+  { const p = [], i = [], E = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]); for (const { w } of chunks.values()) { const at = new Map(), P = (k) => [w.p[k * 3], w.p[k * 3 + 1], w.p[k * 3 + 2]], put = (k) => { if (!at.has(k)) { at.set(k, p.length / 3); p.push(...P(k)); } return at.get(k); }; for (let t = 0; t < w.i.length; t += 3) { const [a, b, c] = [w.i[t], w.i[t + 1], w.i[t + 2]], A = P(a), B = P(b), C = P(c); if (Math.min(E(A, B), E(B, C), E(C, A)) > 0.35) i.push(put(a), put(b), put(c)); } }
+    const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(p, 3)); g.setIndex(i); const m = new THREE.Mesh(g, solid); m.matrixAutoUpdate = false; m.frustumCulled = false; m.renderOrder = -1; m.userData.solid = true; group.add(m); }
   await D.build(group);
 
   if (halos.length) {                                                   // glow around lamps

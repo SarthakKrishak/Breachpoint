@@ -15,6 +15,7 @@ export const PLAYER = {
   crouchSpeed: 2.0,
   proneSpeed: 0.9,
   adsSpeedMult: 0.7,
+  backSpeedMult: 0.84,     // straight backwards. Sideways is as fast as forwards, in between it is somewhere in between
   accel: 14,
   counter: 26,             // braking when you press the opposite direction (counter-strafing)
   landSlow: 0.3,           // seconds of slower movement after a jump, so hopping never beats running
@@ -179,6 +180,8 @@ export const held = (id) => WEAPONS[id] || ITEMS[id] || WEAPONS.pistol;
 export const ZONES = { head: 1, chest: 1.0, stomach: 1.15, leg: 0.72 };
 
 // Penetration cost per metre of material. A bullet passes through when pen > cost × thickness.
+// What a body takes out of a bullet, and one with a vest in the way. A rifle round goes on behind it, a pistol round or a pellet does not.
+export const BODY_PEN = 0.6, VEST_PEN = 0.9;
 export const MAT_PEN = {
   drywall: 1.2, plaster: 1.6, plywood: 1.8, wood: 2.2, crate: 0.62, partition: 1.2, desk: 0.5, desk_dark: 0.5, table: 1.6, sofa: 0.7,
   counter: 1.5, rack: 0.95, metal: 1.4, metal_dark: 3.5, glass_dark: 0.5, barrel: 1.3, planter: 5, palm: 3.2, ceiling: 1.2,

@@ -4,6 +4,7 @@ import { MAP_LIST } from '../shared/maps.js';
 import { BOT_NAMES } from '../shared/constants.js';
 
 const LETTERS = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';      // nothing that can be misread
+const OUT = 5 * 60000;                                  // who was removed by the host stays out this long
 const GRACE = 20000;                                    // a refresh or a short drop keeps your place this long
 const MAX_ROOMS = 200, MAX_MISSES = 30;                  // wrong codes one address may try in ten minutes
 const ALLOWED = {
@@ -48,7 +49,7 @@ export class Parties {
       case 'set': if (host && !p.room) this.configure(p, client, msg.opts); break;
       case 'kick': {
         const q = host && p.members.find((x) => x.id === msg.id && x !== m);
-        if (q) this.remove(q, 'The host removed you from the room.');
+        if (q) { for (const k of [q.key, q.client?.rank?.id]) if (k) (p.out ||= new Map()).set(k, Date.now() + OUT); this.remove(q, 'The host removed you from the room.'); }
         break;
       }
       case 'start': if (host) this.start(p, client); break;
@@ -86,11 +87,12 @@ export class Parties {
     const old = p.members.find((m) => m.key && m.key === msg.key);
     if (old) {      // the same browser tab coming back
       const was = old.client;
-      if (was) { this.drop(was); this.gone(was, 'This room was opened in another tab.'); }
+      if (was) { this.drop(was, true); this.gone(was, 'This room was opened in another tab.'); }
       old.client = client; client.member = old; old.goneAt = 0;
       if (msg.name) old.name = this.cleanName(msg.name);
       return this.tell(p);
     }
+    if ([msg.key, client.rank?.id].some((k) => typeof k === 'string' && p.out?.get(k.slice(0, 40)) > Date.now())) return this.gone(client, 'The host removed you from this room. You can come back in a few minutes.');
     if (p.members.length >= p.opts.size * 2) return this.gone(client, 'That room is full.');
     this.add(p, client, msg);
   }
@@ -145,7 +147,8 @@ export class Parties {
     this.tell(p);
   }
 
-  drop(client) { client.member = null; if (client.room) this.match.leave(client); }
+  // comes: the same person is about to be back on another connection, so the match waits for them
+  drop(client, comes = false) { client.member = null; if (client.room) this.match.leave(client, comes); }
 
   disconnected(client) {
     const m = client.member;
